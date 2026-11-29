@@ -182,3 +182,14 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 from . import demo_clock  # noqa: E402
 
 demo_clock.install()
+
+
+# LP-90: order events on a Redis Stream (reservations/events.py). Optional:
+# with REDIS_URL unset, events stay in the outbox table and nothing else
+# changes. The in-app notifications never depend on it.
+REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+REDIS_TIMEOUT_SECONDS = float(os.environ.get("REDIS_TIMEOUT_SECONDS", "0.5"))
+REDIS_RETRY_SECONDS = float(os.environ.get("REDIS_RETRY_SECONDS", "5"))
+EVENTS_STREAM = os.environ.get("EVENTS_STREAM", "lastplate:reservations:order-events")
+EVENTS_GROUP = os.environ.get("EVENTS_GROUP", "notifications")
+EVENTS_STREAM_MAXLEN = int(os.environ.get("EVENTS_STREAM_MAXLEN", "100000"))
