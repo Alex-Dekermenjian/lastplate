@@ -22,6 +22,8 @@ from urllib.request import Request, urlopen
 
 from django.conf import settings
 
+from . import resilience
+
 logger = logging.getLogger("reservations.marketplace")
 
 SERVICE_NAME = "reservations"
@@ -46,9 +48,16 @@ class Answer:
     code: str = ""
 
 
-def _request(method, path, payload=None, internal=False):
+def _request(method, path, payload=None, internal=False, safe_to_retry=None):
     """(status, body) from Marketplace. Raises MarketplaceUnavailable when the
-    outcome is unknown: timeout, connection failure or a 5xx answer."""
+    outcome is unknown: timeout, connection failure or a 5xx answer.
+
+    LP-89: every call goes through Marketplace's circuit breaker. Retries
+    happen only for calls safe to repeat: GETs, and the internal stock calls,
+    which Marketplace makes idempotent by reservation_ref (plan section 6).
+    Callers may say otherwise with safe_to_retry."""
+    if safe_to_retry is None:
+        safe_to_retry = method == "GET"
     headers = {"Accept": "application/json"}
     data = None
     if payload is not None:
@@ -58,16 +67,26 @@ def _request(method, path, payload=None, internal=False):
         headers["X-Service-Name"] = SERVICE_NAME
         headers["X-Service-Key"] = settings.MARKETPLACE_SERVICE_KEY
     request = Request(settings.MARKETPLACE_SERVICE_URL + path, data=data, method=method, headers=headers)
-    try:
-        with urlopen(request, timeout=settings.MARKETPLACE_TIMEOUT_SECONDS) as response:
-            return response.status, _json(response.read())
-    except HTTPError as error:
-        if error.code >= 500:
-            raise MarketplaceUnavailable(f"Marketplace answered {error.code}") from None
-        return error.code, _json(error.read())
-    except (URLError, TimeoutError, OSError):
-        # The message names no header, so the key can never end up in it.
-        raise MarketplaceUnavailable("Marketplace could not be reached") from None
+
+    def attempt():
+        try:
+            with urlopen(request, timeout=settings.MARKETPLACE_TIMEOUT_SECONDS) as response:
+                return response.status, _json(response.read())
+        except HTTPError as error:
+            if error.code in (502, 503, 504):
+                raise resilience.TemporaryError("marketplace") from None
+            if error.code >= 500:
+                raise MarketplaceUnavailable(f"Marketplace answered {error.code}") from None
+            return error.code, _json(error.read())
+        except (URLError, TimeoutError, OSError) as error:
+            # Refused or reset at once: temporary. A timeout: unknown outcome.
+            # The message names no header, so the key can never end up in it.
+            if isinstance(getattr(error, "reason", error), (ConnectionRefusedError, ConnectionResetError)):
+                raise resilience.TemporaryError("marketplace") from None
+            raise MarketplaceUnavailable("Marketplace could not be reached") from None
+
+    return resilience.call("marketplace", attempt, safe_to_retry=safe_to_retry,
+                           unavailable=MarketplaceUnavailable)
 
 
 def _json(raw):
@@ -115,7 +134,7 @@ def stock_call(action, ref, listing_id):
         return FAULT
     try:
         status, body = _request("POST", f"/internal/allocations/{ref}/{action}",
-                                {"listing_id": int(listing_id)}, internal=True)
+                                {"listing_id": int(listing_id)}, internal=True, safe_to_retry=True)
     except MarketplaceUnavailable:
         return UNKNOWN
     if status == 200 and _held(body, ref) and body.get("status") in _FINISHED_BY[action]:
@@ -148,7 +167,7 @@ def allocate(ref, listing_id, quantity, expected_terms_revision):
             "listing_id": int(listing_id),
             "quantity": int(quantity),
             "expected_terms_revision": int(expected_terms_revision),
-        }, internal=True)
+        }, internal=True, safe_to_retry=True)
     except MarketplaceUnavailable:
         return Answer(UNKNOWN)
 
@@ -170,7 +189,7 @@ def release(ref, listing_id):
         return False
     try:
         status, body = _request("POST", f"/internal/allocations/{ref}/release",
-                                {"listing_id": int(listing_id)}, internal=True)
+                                {"listing_id": int(listing_id)}, internal=True, safe_to_retry=True)
     except MarketplaceUnavailable:
         return False
     if status == 200 and _held(body, ref):
@@ -192,7 +211,7 @@ def shop_cancel(ref, listing_id, actor_user_id, reason):
             "listing_id": int(listing_id),
             "actor_user_id": int(actor_user_id),
             "reason": str(reason),
-        }, internal=True)
+        }, internal=True, safe_to_retry=True)
     except MarketplaceUnavailable:
         return False
     if status == 200 and _held(body, ref) and body.get("status") == "SHOP_CANCELLED":
