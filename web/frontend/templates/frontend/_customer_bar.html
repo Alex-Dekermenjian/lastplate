@@ -12,6 +12,6 @@
     </span>
     Alerts
   </a>
-  <a href="{% url 'my-account' %}"{% if page == "my-account" %} aria-current="page"{% endif %}>Profile</a>
+  <a href="{% url 'my-account' %}"{% if page == "my-account" or page == "your-impact" %} aria-current="page"{% endif %}>Profile</a>
 </nav>
 {% endwith %}
