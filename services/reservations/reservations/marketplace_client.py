@@ -22,6 +22,8 @@ from urllib.request import Request, urlopen
 
 from django.conf import settings
 
+from config import request_log
+
 from . import resilience
 
 logger = logging.getLogger("reservations.marketplace")
@@ -59,6 +61,9 @@ def _request(method, path, payload=None, internal=False, safe_to_retry=None):
     if safe_to_retry is None:
         safe_to_retry = method == "GET"
     headers = {"Accept": "application/json"}
+    # LP-91: the request ID of the customer's click goes on to Marketplace.
+    if request_log.current_request_id():
+        headers[request_log.HEADER] = request_log.current_request_id()
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")

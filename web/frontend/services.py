@@ -16,7 +16,16 @@ from uuid import uuid4
 from django.conf import settings
 from django.views.decorators.debug import sensitive_variables
 
+from config import request_log
+
 from . import resilience
+
+
+def _add_request_id(headers):
+    """LP-91: the same X-Request-ID on every call made for one page request."""
+    request_id = request_log.current_request_id()
+    if request_id:
+        headers[request_log.HEADER] = request_id
 
 
 class ServiceUnavailable(Exception):
@@ -34,6 +43,7 @@ def _read_json(response):
 def _call(service, method, path, payload=None, token=None, timeout=None, csv=False):
     body = json.dumps(payload).encode() if payload is not None else None
     headers = {"Accept": "text/csv" if csv else "application/json"}
+    _add_request_id(headers)
 
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -159,6 +169,7 @@ def _call_multipart(
 
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    _add_request_id(headers)
 
     request = Request(
         settings.SERVICE_URLS[service] + path,

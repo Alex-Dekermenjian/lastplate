@@ -52,6 +52,8 @@ INSTALLED_APPS = [
     "reservations",
 ]
 MIDDLEWARE = [
+    # LP-91: request ID and one JSON log line per request (first, so it times everything).
+    "config.request_log.RequestLogMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -206,3 +208,17 @@ CIRCUIT_RESET_SECONDS = float(os.environ.get("CIRCUIT_RESET_SECONDS", "15"))
 RETRY_ATTEMPTS = int(os.environ.get("RETRY_ATTEMPTS", "2"))
 RETRY_BASE_DELAY_SECONDS = float(os.environ.get("RETRY_BASE_DELAY_SECONDS", "0.1"))
 RETRY_MAX_DELAY_SECONDS = float(os.environ.get("RETRY_MAX_DELAY_SECONDS", "1.0"))
+
+
+# LP-91: one JSON line per request (config/request_log.py), tagged with this
+# service's name.
+SERVICE_NAME = "reservations"
+from config import request_log as _request_log  # noqa: E402
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {**_request_log.LOGGING_FORMATTERS},
+    "handlers": {**_request_log.LOGGING_HANDLERS},
+    "loggers": {**_request_log.LOGGING_LOGGERS},
+}
