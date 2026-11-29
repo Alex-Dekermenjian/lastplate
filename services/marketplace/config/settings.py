@@ -197,3 +197,14 @@ MEDIA_ROOT = BASE_DIR / "media"
 from . import demo_clock  # noqa: E402
 
 demo_clock.install()
+
+
+# LP-86: Redis cache for the public browse list and restaurant pages only
+# (marketplace/public_cache.py). Optional: with REDIS_URL unset, or Redis
+# down, every read goes to the database.
+REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+PUBLIC_CACHE_ENABLED = os.environ.get("PUBLIC_CACHE_ENABLED", "True").lower() == "true"
+CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "30"))
+CACHE_TTL_JITTER_SECONDS = int(os.environ.get("CACHE_TTL_JITTER_SECONDS", "30"))
+REDIS_TIMEOUT_SECONDS = float(os.environ.get("REDIS_TIMEOUT_SECONDS", "0.25"))
+REDIS_RETRY_SECONDS = float(os.environ.get("REDIS_RETRY_SECONDS", "5"))

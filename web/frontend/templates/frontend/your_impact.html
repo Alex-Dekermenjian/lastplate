@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}Your impact — LastPlate{% endblock %}
+
+{% block content %}
+{# LP-52: what the customer saved, from their Paid orders only. #}
+<section class="card card--wide">
+  <h1>Your impact</h1>
+  <p class="muted">Counted from the orders you picked up and paid for.</p>
+
+  {% if unavailable %}
+    <p class="notice notice--warning" role="alert">{{ unavailable }}</p>
+    <a class="button button--secondary button--block" href="{% url 'your-impact' %}">Try again</a>
+
+  {% elif not impact.plates_saved %}
+    <p class="notice notice--info">Nothing saved yet. Reserve food that would otherwise go to waste, pick it up, and your impact will show here.</p>
+    <a class="button button--primary button--block" href="{% url 'browse-offers' %}">Find food near you</a>
+
+  {% else %}
+    <div class="sales-summary" aria-label="Your impact">
+      <div class="card"><h2 class="stat__label">Plates saved</h2><strong class="stat__value">{{ impact.plates_saved }}</strong></div>
+      <div class="card"><h2 class="stat__label">Money saved</h2><strong class="stat__value">USD {{ impact.money_saved }}</strong></div>
+    </div>
+    <p class="help">Money saved is the original price minus what you paid.</p>
+  {% endif %}
+</section>
+
+{% if community %}
+<section class="card card--wide">
+  <h2>Everyone on LastPlate this month</h2>
+  <div class="sales-summary" aria-label="Everyone this month">
+    <div class="card"><h3 class="stat__label">Plates saved</h3><strong class="stat__value">{{ community.plates_saved }}</strong></div>
+    <div class="card"><h3 class="stat__label">Money saved</h3><strong class="stat__value">USD {{ community.money_saved }}</strong></div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

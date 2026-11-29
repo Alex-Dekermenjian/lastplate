@@ -58,6 +58,15 @@ lastplate/
   (`lastplate_web`) stores only Django session rows.
 - Services call each other synchronously over HTTP with timeouts. There is no
   message broker.
+- **Cache (LP-86).** Marketplace keeps the public browse list
+  (`GET /api/listings`) and restaurant pages (`GET /api/shops/{id}`) in Redis
+  for 30-60 seconds (cache-aside, random jitter; answers carry `X-Cache: HIT`,
+  `MISS` or `BYPASS`). Any change to an offer, its stock (including
+  allocations), its branch or its restaurant deletes the browse key and that
+  restaurant's key after commit (`marketplace/signals.py`). Nothing private
+  and not the single-offer read used at checkout is cached. Redis is optional:
+  with `REDIS_URL` unset or Redis down, Marketplace reads the database and
+  stops trying Redis for 5 seconds after a failure. Only Marketplace uses it.
 - **Resilience (LP-89).** The web frontend (`frontend/services.py`) and
   Reservations (`marketplace_client.py`) send every call through a circuit
   breaker per downstream service (`resilience.py`, one copy per service):
@@ -292,6 +301,8 @@ Full request/response examples go in `docs/api/<service>.md` before coding.
 | `POST /api/reservations` | customer | Implemented in LP-19 for a one-branch cart: `{request_key, lines: [{listing_id, quantity, expected_unit_price}]}`; one allocation per line, all or nothing |
 | `GET /api/reservations`, `GET /api/reservations/{ref}` | customer | Own reservations and status (implemented in LP-78; someone else's order is 404; PROCESSING and NOT_RESERVED are never shown) |
 | `POST /api/reservations/{ref}/cancel` | customer | Before pickup start |
+| `GET /api/reservations/impact` | customer | LP-52 "Your impact": plates saved (quantities) and money saved (saved original price minus price paid, per order line) from own Paid orders only, plus `community_this_month` |
+| `GET /api/impact/monthly` | anyone | LP-52: everyone's Paid orders collected this month (Beirut): `{month, currency, plates_saved, money_saved}`, no personal data |
 | `GET /api/shop/reservations` | operator | Reservations for own shop |
 | `POST /api/shop/reservations/{ref}/collect` | operator | During pickup window |
 | `POST /api/shop/reservations/{ref}/cancel` | operator | Unavailable food, with reason |

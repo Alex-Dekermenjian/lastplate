@@ -633,6 +633,12 @@ def my_orders(access):
     return _call("reservations", "GET", "/api/reservations", token=access)
 
 
+# LP-52: the customer's "Your impact" (own Paid orders) and everyone's month.
+@sensitive_variables("access")
+def my_impact(access):
+    return _call("reservations", "GET", "/api/reservations/impact", token=access)
+
+
 # LP-41: the customer's in-app notifications.
 @sensitive_variables("access")
 def notifications(access, count_only=False):

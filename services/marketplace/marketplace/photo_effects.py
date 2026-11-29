@@ -83,6 +83,9 @@ def sync_blurred_photo(listing, photo_changed=False):
         listing.photo_blurred = ""
 
     Listing.objects.filter(pk=listing.pk).update(photo_blurred=listing.photo_blurred.name or "")
+    # LP-86: update() skips signals, so the cached public pages are deleted here.
+    from . import public_cache
+    public_cache.invalidate_shop(listing.shop_id)
 
     if old_name and old_name != (listing.photo_blurred.name or ""):
         listing.photo_blurred.storage.delete(old_name)

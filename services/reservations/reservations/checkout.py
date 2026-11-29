@@ -235,6 +235,12 @@ def _recheck(items, now, customer_user_id=None):
         raise CheckoutRefused("cart_changed", "Something in your cart changed. Nothing was reserved.", 409, problems)
 
 
+def _original_price(offer):
+    """LP-52: the offer's original price as Marketplace sent it, or None."""
+    price = None if offer.get("original_price") is None else _money(offer.get("original_price"))
+    return price if price is not None and Decimal("0") <= price < Decimal("1000000") else None
+
+
 def _snapshots(items):
     snapshots = []
     for item in items:
@@ -244,6 +250,8 @@ def _snapshots(items):
             quantity=item.quantity,
             title=(offer.get("title") or "")[:200],
             unit_price=_money(offer.get("discounted_price")),
+            # LP-52: kept for "Your impact"; None when missing or invalid.
+            original_unit_price=_original_price(offer),
             pickup_start=_moment(offer.get("pickup_start")),
             pickup_end=_moment(offer.get("pickup_end")),
         ))
