@@ -201,8 +201,12 @@ class CollectionApiTests(TestCase):
 
     def test_paid_list_customer_page_and_reserved_only_badge(self):
         self.action()
-        self.assertEqual(self.client.get(BASE).json()["orders"], [])
-        body = self.client.get(BASE, {"status": "COLLECTED"}).json()
+        # The list shows orders whose pick-up-by falls today (Beirut). Read it
+        # just before this order's pick-up-by, so the test also passes between
+        # 23:00 and midnight, when pick-up-by is already tomorrow.
+        with patch("reservations.shop_views.timezone.now", return_value=self.order.pick_up_by - timedelta(minutes=1)):
+            self.assertEqual(self.client.get(BASE).json()["orders"], [])
+            body = self.client.get(BASE, {"status": "COLLECTED"}).json()
         self.assertEqual((body["count"], body["orders"][0]["status_label"]), (0, "Paid"))
         self.assertEqual(body["orders"][0]["customer_phone"], "")
         self.client.credentials(HTTP_AUTHORIZATION="Bearer " + token(user_id=501, role="CUSTOMER"))
