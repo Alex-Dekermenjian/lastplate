@@ -38,6 +38,9 @@ urlpatterns = [
     path("notifications", notification_views.notifications, name="notifications"),
     path("notifications/read", notification_views.mark_read, name="notifications-read"),
     path("reservations", views.reservations, name="reservations"),
+    # LP-52: the customer's "Your impact", and everyone's total this month (public).
+    path("reservations/impact", views.impact, name="reservation-impact"),
+    path("impact/monthly", views.community_impact, name="community-impact"),
     # LP-78: one of the customer's own orders.
     path("reservations/<uuid:ref>", views.reservation_detail, name="reservation-detail"),
     # LP-27: the customer cancels their own Reserved order before pick-up-by.

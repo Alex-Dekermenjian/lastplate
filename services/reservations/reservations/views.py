@@ -22,13 +22,14 @@ Answers to POST:
 """
 
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from .authentication import IsCustomer
 from .cancellation import CancelRefused, cancel_by_customer
 from .checkout import CheckoutRefused, TryAgain, place_order
+from .impact import community_this_month, customer_impact
 from .models import Order, Status
 from .blocks import active_block
 from .strikes import strike_status
@@ -141,3 +142,24 @@ def reservation_cancel(request, ref):
     except CancelRefused as refused:
         return Response(refused.body, status=refused.http_status)
     return Response(order_data(order))
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated, IsCustomer])
+def impact(request):
+    """LP-52: GET /api/reservations/impact (customer token).
+
+    {"currency": "USD", "plates_saved": 5, "money_saved": "12.50",
+     "community_this_month": {"month": "2026-11", "currency": "USD",
+                              "plates_saved": 120, "money_saved": "310.00"}}
+    Only this customer's Paid orders count (reservations.impact)."""
+    return Response(customer_impact(request.user.id))
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def community_impact(request):
+    """LP-52: GET /api/impact/monthly (public, no token). Everyone's Paid
+    orders collected this month, as two totals with no personal data."""
+    return Response(community_this_month())

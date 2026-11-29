@@ -61,6 +61,8 @@ class LineSnapshot:
     unit_price: Decimal
     pickup_start: datetime
     pickup_end: datetime
+    # LP-52: the offer's original price, when Marketplace sent one.
+    original_unit_price: Decimal | None = None
 
 
 def pick_up_by(created_at, lines, hold_minutes=None):
@@ -142,6 +144,7 @@ def create_order(*, customer_user_id, shop_id, branch_id, request_key, lines, no
                         quantity=line.quantity,
                         title=line.title,
                         unit_price=line.unit_price,
+                        original_unit_price=line.original_unit_price,
                         pickup_start=line.pickup_start,
                         pickup_end=line.pickup_end,
                     )

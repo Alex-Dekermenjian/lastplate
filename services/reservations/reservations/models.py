@@ -202,6 +202,10 @@ class OrderLine(models.Model):
     quantity = models.PositiveIntegerField()
     title = models.CharField(max_length=200)
     unit_price = models.DecimalField(max_digits=8, decimal_places=2)
+    # LP-52: the offer's original price ("worth") when ordered, so "Your
+    # impact" can say how much the customer saved. Null for orders placed
+    # before LP-52, which then count as saving nothing.
+    original_unit_price = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
     pickup_start = models.DateTimeField()
     pickup_end = models.DateTimeField()
 
@@ -213,6 +217,8 @@ class OrderLine(models.Model):
             models.UniqueConstraint(fields=["order", "listing_id"], name="orderline_one_line_per_listing"),
             models.CheckConstraint(condition=Q(quantity__gte=1), name="orderline_quantity_positive"),
             models.CheckConstraint(condition=Q(unit_price__gte=0), name="orderline_unit_price_not_negative"),
+            models.CheckConstraint(condition=Q(original_unit_price__isnull=True) | Q(original_unit_price__gte=0),
+                                   name="orderline_original_price_not_negative"),
             models.CheckConstraint(condition=Q(pickup_end__gt=models.F("pickup_start")), name="orderline_window_ends_after_start"),
         ]
 

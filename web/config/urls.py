@@ -19,6 +19,7 @@ from frontend import (
     customer_views,
     favourite_views,
     health,
+    impact_views,
     listing_photos,
     listing_views,
     offer_actions,
@@ -65,6 +66,8 @@ urlpatterns = [
     path("notifications/", notification_views.notifications_page, name="notifications"),
     path("notifications/count/", notification_views.notifications_count, name="notifications-count"),
     path("orders/", order_views.my_orders, name="my-orders"),
+    # LP-52: plates and money the customer saved.
+    path("impact/", impact_views.your_impact, name="your-impact"),
     path("orders/<uuid:reservation_ref>/", order_views.order_detail, name="order-detail"),
     # LP-27: the customer cancels before the pick-up-by time.
     path("orders/<uuid:reservation_ref>/cancel/", order_views.order_cancel, name="order-cancel"),
