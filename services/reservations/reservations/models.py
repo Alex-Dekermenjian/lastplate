@@ -364,3 +364,36 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} for order {self.order_id}"
+
+
+class OutboxEvent(models.Model):
+    """LP-90: an order event waiting to be sent (or already sent) to the
+    Redis Stream. Written in the same transaction as the status change, so
+    it exists exactly when the change was committed (reservations.events)."""
+
+    event_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    event_type = models.CharField(max_length=32)
+    reservation_ref = models.UUIDField(db_index=True)
+    payload = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    # Null until the stream accepted it; the timer job retries those.
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [models.Index(fields=["published_at", "id"], name="outbox_unpublished")]
+
+    def __str__(self):
+        return f"{self.event_type} {self.event_id}"
+
+
+class ProcessedEvent(models.Model):
+    """LP-90: an event the consumer already applied. Delivery is at least
+    once; a second delivery of the same event_id is skipped."""
+
+    event_id = models.UUIDField(unique=True)
+    event_type = models.CharField(max_length=32)
+    processed_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    def __str__(self):
+        return f"{self.event_type} {self.event_id}"
