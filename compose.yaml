@@ -51,6 +51,21 @@ services:
       timeout: 3s
       retries: 20
 
+  # LP-86: cache for Marketplace's public browse list and restaurant pages.
+  # Memory only (nothing saved to disk): losing it only means a few slower
+  # reads. Marketplace works without it, so nothing waits for it to start.
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-56379}:6379"
+
   accounts:
     <<: *service-defaults
     build: ./services/accounts
@@ -92,6 +107,10 @@ services:
       # scripts/init_dev_env.py again to add it.
       RESERVATIONS_SERVICE_KEY: ${RESERVATIONS_TO_MARKETPLACE_KEY:-}
       DEMO_CLOCK_FILE: /demo-clock/clock.json
+      # LP-86: optional cache; set PUBLIC_CACHE_ENABLED=False in compose.env to
+      # turn it off (pages then always read the database).
+      REDIS_URL: redis://redis:6379/0
+      PUBLIC_CACHE_ENABLED: ${PUBLIC_CACHE_ENABLED:-True}
     volumes:
       # Only Accounts' public key, read-only: Marketplace can verify tokens but
       # never sign them. Fails clearly if scripts/init_dev_env.py has not run.

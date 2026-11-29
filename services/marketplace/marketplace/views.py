@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .authentication import IsShopOperator
+from . import public_cache
 from .browse import visible_listing, visible_listings, visible_shop
 from .listing_service import (
     UnpublishError,
@@ -719,18 +720,21 @@ def listing_stock_adjustments(request, pk):
 @authentication_classes([])
 @permission_classes([AllowAny])
 def browse_listings(request):
-    visible = visible_listings()
+    # LP-86: the same for every visitor, so it is cached (public_cache.py).
+    def compute():
+        visible = visible_listings()
+        serializer = PublicListingSerializer(
+            [listing for listing, _shop in visible],
+            many=True,
+            context={
+                "request": request,
+                "shops": {shop.id: shop for _listing, shop in visible},
+            },
+        )
+        return serializer.data, True
 
-    serializer = PublicListingSerializer(
-        [listing for listing, _shop in visible],
-        many=True,
-        context={
-            "request": request,
-            "shops": {shop.id: shop for _listing, shop in visible},
-        },
-    )
-
-    return Response(serializer.data, status=status.HTTP_200_OK)
+    data, outcome = public_cache.cached(public_cache.BROWSE, compute)
+    return Response(data, status=status.HTTP_200_OK, headers={"X-Cache": outcome})
 
 
 @api_view(["GET"])
@@ -764,29 +768,30 @@ def listing_offer(request, pk):
 @permission_classes([AllowAny])
 def restaurant_page(request, pk):
     """LP-39: one approved restaurant and everything it has left, LastBags
-    first. Pending, rejected and unknown restaurants are all 404."""
-    shop = visible_shop(pk)
+    first. Pending, rejected and unknown restaurants are all 404.
+    LP-86: the same for every visitor, so a found page is cached."""
+    def compute():
+        shop = visible_shop(pk)
+        if shop is None:
+            return None, False
+        listings = [listing for listing, _shop in visible_listings(shop_id=shop.id)]
+        offers = RestaurantOfferSerializer(
+            listings,
+            many=True,
+            context={"request": request, "shops": {shop.id: shop}},
+        ).data
+        # Stable sort: LastBags first, each group still ending soonest first.
+        offers = sorted(offers, key=lambda offer: offer["kind"] != LASTBAG)
+        return {"shop": PublicShopDetailSerializer(shop).data, "offers": offers}, True
 
-    if shop is None:
+    data, outcome = public_cache.cached(public_cache.shop_key(pk), compute)
+    if data is None:
         return _error(
             "not_found",
             "This restaurant is not available.",
             status.HTTP_404_NOT_FOUND,
         )
-
-    listings = [listing for listing, _shop in visible_listings(shop_id=shop.id)]
-    offers = RestaurantOfferSerializer(
-        listings,
-        many=True,
-        context={"request": request, "shops": {shop.id: shop}},
-    ).data
-    # Stable sort: LastBags first, each group still ending soonest first.
-    offers = sorted(offers, key=lambda offer: offer["kind"] != LASTBAG)
-
-    return Response(
-        {"shop": PublicShopDetailSerializer(shop).data, "offers": offers},
-        status=status.HTTP_200_OK,
-    )
+    return Response(data, status=status.HTTP_200_OK, headers={"X-Cache": outcome})
 
 
 # One URL serves both the public read and the operator's write. Each target

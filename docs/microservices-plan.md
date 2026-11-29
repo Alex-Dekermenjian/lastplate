@@ -58,6 +58,15 @@ lastplate/
   (`lastplate_web`) stores only Django session rows.
 - Services call each other synchronously over HTTP with timeouts. There is no
   message broker.
+- **Cache (LP-86).** Marketplace keeps the public browse list
+  (`GET /api/listings`) and restaurant pages (`GET /api/shops/{id}`) in Redis
+  for 30-60 seconds (cache-aside, random jitter; answers carry `X-Cache: HIT`,
+  `MISS` or `BYPASS`). Any change to an offer, its stock (including
+  allocations), its branch or its restaurant deletes the browse key and that
+  restaurant's key after commit (`marketplace/signals.py`). Nothing private
+  and not the single-offer read used at checkout is cached. Redis is optional:
+  with `REDIS_URL` unset or Redis down, Marketplace reads the database and
+  stops trying Redis for 5 seconds after a failure. Only Marketplace uses it.
 
 ## 3. Responsibilities and data ownership
 
