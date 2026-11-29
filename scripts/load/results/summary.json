@@ -1,0 +1,238 @@
+{
+  "cache-off-1-replica": {
+    "requests": 2295,
+    "rps": 26.447475217703907,
+    "median": "680",
+    "p95": "2500",
+    "failures": 0,
+    "error_rate": 0.0,
+    "per_page": {
+      "/login/": {
+        "median": "380",
+        "p95": "470",
+        "requests": "5",
+        "failures": "0",
+        "rps": "0.057619771716130516"
+      },
+      "/login/ (sign in)": {
+        "median": "3300",
+        "p95": "4100",
+        "requests": "5",
+        "failures": "0",
+        "rps": "0.057619771716130516"
+      },
+      "/offers/": {
+        "median": "880",
+        "p95": "3300",
+        "requests": "689",
+        "failures": "0",
+        "rps": "7.940004542482785"
+      },
+      "/offers/[id]/": {
+        "median": "400",
+        "p95": "910",
+        "requests": "509",
+        "failures": "0",
+        "rps": "5.865692760702086"
+      },
+      "/offers/[id]/reserve/": {
+        "median": "1300",
+        "p95": "2200",
+        "requests": "87",
+        "failures": "0",
+        "rps": "1.002584027860671"
+      },
+      "/orders/[ref]/cancel/": {
+        "median": "660",
+        "p95": "1600",
+        "requests": "87",
+        "failures": "0",
+        "rps": "1.002584027860671"
+      },
+      "/restaurants/[id]/": {
+        "median": "760",
+        "p95": "1600",
+        "requests": "913",
+        "failures": "0",
+        "rps": "10.521370315365433"
+      }
+    }
+  },
+  "cache-off-3-replicas": {
+    "requests": 3080,
+    "rps": 35.14221486428959,
+    "median": "280",
+    "p95": "1500",
+    "failures": 0,
+    "error_rate": 0.0,
+    "per_page": {
+      "/login/": {
+        "median": "130",
+        "p95": "790",
+        "requests": "5",
+        "failures": "0",
+        "rps": "0.057049050104366214"
+      },
+      "/login/ (sign in)": {
+        "median": "1200",
+        "p95": "3500",
+        "requests": "5",
+        "failures": "0",
+        "rps": "0.057049050104366214"
+      },
+      "/offers/": {
+        "median": "390",
+        "p95": "1600",
+        "requests": "950",
+        "failures": "0",
+        "rps": "10.839319519829582"
+      },
+      "/offers/[id]/": {
+        "median": "200",
+        "p95": "1200",
+        "requests": "701",
+        "failures": "0",
+        "rps": "7.998276824632144"
+      },
+      "/offers/[id]/reserve/": {
+        "median": "620",
+        "p95": "2100",
+        "requests": "93",
+        "failures": "0",
+        "rps": "1.0611123319412117"
+      },
+      "/orders/[ref]/cancel/": {
+        "median": "600",
+        "p95": "2000",
+        "requests": "92",
+        "failures": "0",
+        "rps": "1.0497025219203384"
+      },
+      "/restaurants/[id]/": {
+        "median": "230",
+        "p95": "1000",
+        "requests": "1234",
+        "failures": "0",
+        "rps": "14.079705565757582"
+      }
+    }
+  },
+  "cache-on-1-replica": {
+    "requests": 3014,
+    "rps": 33.89957484132482,
+    "median": "330",
+    "p95": "1700",
+    "failures": 0,
+    "error_rate": 0.0,
+    "per_page": {
+      "/login/": {
+        "median": "70",
+        "p95": "450",
+        "requests": "5",
+        "failures": "0",
+        "rps": "0.056236852756013304"
+      },
+      "/login/ (sign in)": {
+        "median": "3100",
+        "p95": "3700",
+        "requests": "5",
+        "failures": "0",
+        "rps": "0.056236852756013304"
+      },
+      "/offers/": {
+        "median": "480",
+        "p95": "2100",
+        "requests": "959",
+        "failures": "0",
+        "rps": "10.786228358603353"
+      },
+      "/offers/[id]/": {
+        "median": "280",
+        "p95": "750",
+        "requests": "677",
+        "failures": "0",
+        "rps": "7.614469863164201"
+      },
+      "/offers/[id]/reserve/": {
+        "median": "750",
+        "p95": "1700",
+        "requests": "96",
+        "failures": "0",
+        "rps": "1.0797475729154555"
+      },
+      "/orders/[ref]/cancel/": {
+        "median": "690",
+        "p95": "1400",
+        "requests": "95",
+        "failures": "0",
+        "rps": "1.0685002023642527"
+      },
+      "/restaurants/[id]/": {
+        "median": "260",
+        "p95": "790",
+        "requests": "1177",
+        "failures": "0",
+        "rps": "13.238155138765531"
+      }
+    }
+  },
+  "cache-on-3-replicas": {
+    "requests": 3352,
+    "rps": 38.21385977920759,
+    "median": "230",
+    "p95": "1100",
+    "failures": 0,
+    "error_rate": 0.0,
+    "per_page": {
+      "/login/": {
+        "median": "190",
+        "p95": "680",
+        "requests": "5",
+        "failures": "0",
+        "rps": "0.05700158081624044"
+      },
+      "/login/ (sign in)": {
+        "median": "2000",
+        "p95": "3000",
+        "requests": "5",
+        "failures": "0",
+        "rps": "0.05700158081624044"
+      },
+      "/offers/": {
+        "median": "320",
+        "p95": "1600",
+        "requests": "1070",
+        "failures": "0",
+        "rps": "12.198338294675453"
+      },
+      "/offers/[id]/": {
+        "median": "200",
+        "p95": "580",
+        "requests": "754",
+        "failures": "0",
+        "rps": "8.595838387089058"
+      },
+      "/offers/[id]/reserve/": {
+        "median": "580",
+        "p95": "1100",
+        "requests": "113",
+        "failures": "0",
+        "rps": "1.2882357264470339"
+      },
+      "/orders/[ref]/cancel/": {
+        "median": "540",
+        "p95": "1100",
+        "requests": "112",
+        "failures": "0",
+        "rps": "1.2768354102837858"
+      },
+      "/restaurants/[id]/": {
+        "median": "180",
+        "p95": "620",
+        "requests": "1293",
+        "failures": "0",
+        "rps": "14.740608799079778"
+      }
+    }
+  }
+}

@@ -239,3 +239,6 @@ media/
 
 # Demo clock (the moved time, written by the web site)
 .demo-clock/
+
+# LP-88: the separate environment for Locust (docs/load-test.md).
+.venv-locust/
