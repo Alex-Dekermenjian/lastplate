@@ -111,11 +111,13 @@ def main():
 
     print("== Each service started alone")
     for name in apps:
-        compose("up", "-d", "--wait", name)
+        # LP-87: Marketplace is reached through its NGINX (marketplace-lb).
+        started = [name, "marketplace-lb"] if name == "marketplace" else [name]
+        compose("up", "-d", "--wait", *started)
         others = running_services() & (set(apps) - {name})
         expect(not others, f"{name}: started without other services (running: {others or 'none'})")
         check_service(name)
-        compose("stop", name)
+        compose("stop", *started)
 
     print("== All services together")
     compose("up", "-d", "--wait")

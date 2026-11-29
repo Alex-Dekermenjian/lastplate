@@ -94,7 +94,8 @@ services:
     environment:
       DJANGO_SECRET_KEY: ${MARKETPLACE_SECRET_KEY:?missing from compose.env}
       DJANGO_DEBUG: "True"
-      DJANGO_ALLOWED_HOSTS: marketplace,127.0.0.1,localhost
+      # LP-87: marketplace-lb is the NGINX in front of the replicas.
+      DJANGO_ALLOWED_HOSTS: marketplace,marketplace-lb,127.0.0.1,localhost
       HEALTH_EXPOSE_DETAILS: "True"
       DB_NAME: lastplate_marketplace
       DB_USER: lastplate_marketplace
@@ -127,6 +128,26 @@ services:
         source: ./.demo-clock
         target: /demo-clock
         read_only: true
+    # LP-87: no host port, so it can run as several replicas
+    # (docker compose up -d --scale marketplace=3). Everything reaches it
+    # through marketplace-lb, which has the old 127.0.0.1:8002.
+
+  # LP-87: NGINX in front of the Marketplace replicas, round-robin, skipping a
+  # replica that stopped or fails (docker/nginx/marketplace.conf). Web,
+  # Reservations and the timers call Marketplace through it. docs/scaling.md
+  marketplace-lb:
+    image: nginx:1.29-alpine
+    restart: unless-stopped
+    depends_on:
+      marketplace:
+        condition: service_healthy
+    volumes:
+      - ./docker/nginx/marketplace.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/health/ready/"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
     ports:
       - "127.0.0.1:8002:8000"
 
@@ -147,7 +168,8 @@ services:
       JWT_PUBLIC_KEY_FILE: /run/lastplate-keys/jwt-public.pem
       # LP-19: Marketplace's stock API and the key it expects from
       # Reservations (the same compose.env value Marketplace gets; never Git).
-      MARKETPLACE_SERVICE_URL: http://marketplace:8000
+      # LP-87: through NGINX, which spreads calls over the replicas.
+      MARKETPLACE_SERVICE_URL: http://marketplace-lb:8000
       MARKETPLACE_SERVICE_KEY: ${RESERVATIONS_TO_MARKETPLACE_KEY:-}
       # LP-25: minutes an order is held. Put PICKUP_HOLD_MINUTES=2 in
       # compose.env to show expiry in a demo.
@@ -197,7 +219,8 @@ services:
       DB_HOST: postgres
       DB_PORT: "5432"
       ACCOUNTS_SERVICE_URL: http://accounts:8000
-      MARKETPLACE_SERVICE_URL: http://marketplace:8000
+      # LP-87: through NGINX, which spreads calls over the replicas.
+      MARKETPLACE_SERVICE_URL: http://marketplace-lb:8000
       RESERVATIONS_SERVICE_URL: http://reservations:8000
       # Where the visitor's browser reaches Marketplace's Django admin (the staff
       # backup). Photos do not use it: web serves them at /media/ (LP-46).
