@@ -81,6 +81,18 @@ lastplate/
   and not the single-offer read used at checkout is cached. Redis is optional:
   with `REDIS_URL` unset or Redis down, Marketplace reads the database and
   stops trying Redis for 5 seconds after a failure. Only Marketplace uses it.
+- **Resilience (LP-89).** The web frontend (`frontend/services.py`) and
+  Reservations (`marketplace_client.py`) send every call through a circuit
+  breaker per downstream service (`resilience.py`, one copy per service):
+  after 5 temporary failures in a row (timeout, connection error, 5xx) it
+  opens and calls fail at once with the usual "unavailable" exception, so
+  pages show the same message as when a service is down; after 15 seconds
+  one trial call decides whether it closes or stays open. 4xx answers are
+  not failures. Only calls safe to repeat are retried (web: GET; Reservations:
+  GET and the stock calls Marketplace makes idempotent by `reservation_ref`),
+  at most twice, only after a fast temporary error (refused, reset,
+  502/503/504), with exponential backoff and jitter. Timeouts are unchanged
+  and never retried. Settings: `CIRCUIT_*`, `RETRY_*`, `RESILIENCE_ENABLED`.
 
 ## 3. Responsibilities and data ownership
 
