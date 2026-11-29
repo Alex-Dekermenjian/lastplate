@@ -53,6 +53,8 @@ INSTALLED_APPS = [
     "marketplace",
 ]
 MIDDLEWARE = [
+    # LP-91: request ID and one JSON log line per request (first, so it times everything).
+    "config.request_log.RequestLogMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -208,3 +210,17 @@ CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "30"))
 CACHE_TTL_JITTER_SECONDS = int(os.environ.get("CACHE_TTL_JITTER_SECONDS", "30"))
 REDIS_TIMEOUT_SECONDS = float(os.environ.get("REDIS_TIMEOUT_SECONDS", "0.25"))
 REDIS_RETRY_SECONDS = float(os.environ.get("REDIS_RETRY_SECONDS", "5"))
+
+
+# LP-91: one JSON line per request (config/request_log.py), tagged with this
+# service's name.
+SERVICE_NAME = "marketplace"
+from config import request_log as _request_log  # noqa: E402
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {**_request_log.LOGGING_FORMATTERS},
+    "handlers": {**_request_log.LOGGING_HANDLERS},
+    "loggers": {**_request_log.LOGGING_LOGGERS},
+}

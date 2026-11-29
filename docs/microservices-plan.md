@@ -58,6 +58,17 @@ lastplate/
   (`lastplate_web`) stores only Django session rows.
 - Services call each other synchronously over HTTP with timeouts. There is no
   message broker.
+- **Request IDs and logs (LP-91).** Every service runs
+  `config.request_log.RequestLogMiddleware` first. It keeps an incoming
+  `X-Request-ID` (letters, digits, `.`, `_`, `-`, at most 128) or makes a new
+  one, returns it on the response, and writes one JSON line per request to
+  the `lastplate.requests` logger:
+  `{"request_id", "service", "method", "path", "status", "duration_ms"}`.
+  The web frontend sends the ID on every call to the services, and
+  Reservations sends it on to Marketplace, so one click can be followed
+  across all logs. Only those fields are logged: never the query string,
+  headers, cookies or body, so passwords, tokens and pickup codes never
+  reach the log; a token-like path segment is masked.
 - **Cache (LP-86).** Marketplace keeps the public browse list
   (`GET /api/listings`) and restaurant pages (`GET /api/shops/{id}`) in Redis
   for 30-60 seconds (cache-aside, random jitter; answers carry `X-Cache: HIT`,

@@ -52,6 +52,8 @@ INSTALLED_APPS = [
 ]
 AUTH_USER_MODEL = "accounts.User"
 MIDDLEWARE = [
+    # LP-91: request ID and one JSON log line per request (first, so it times everything).
+    "config.request_log.RequestLogMiddleware",
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -194,11 +196,20 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # LP-50: the audit trail of temporary passwords (who, for whom, when, never
 # the password) goes to the console, where the host collects service logs.
 # Each entry is also kept in the TemporaryPasswordLog table.
+from config import request_log as _request_log  # noqa: E402
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "formatters": {**_request_log.LOGGING_FORMATTERS},
+    "handlers": {"console": {"class": "logging.StreamHandler"}, **_request_log.LOGGING_HANDLERS},
     "loggers": {
         "accounts.audit": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        # LP-91: one JSON line per request.
+        **_request_log.LOGGING_LOGGERS,
     },
 }
+
+
+# LP-91: the "service" field of each request log line.
+SERVICE_NAME = "accounts"

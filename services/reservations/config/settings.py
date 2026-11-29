@@ -52,6 +52,8 @@ INSTALLED_APPS = [
     "reservations",
 ]
 MIDDLEWARE = [
+    # LP-91: request ID and one JSON log line per request (first, so it times everything).
+    "config.request_log.RequestLogMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -182,3 +184,17 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 from . import demo_clock  # noqa: E402
 
 demo_clock.install()
+
+
+# LP-91: one JSON line per request (config/request_log.py), tagged with this
+# service's name.
+SERVICE_NAME = "reservations"
+from config import request_log as _request_log  # noqa: E402
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {**_request_log.LOGGING_FORMATTERS},
+    "handlers": {**_request_log.LOGGING_HANDLERS},
+    "loggers": {**_request_log.LOGGING_LOGGERS},
+}

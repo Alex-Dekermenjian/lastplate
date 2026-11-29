@@ -22,6 +22,8 @@ from urllib.request import Request, urlopen
 
 from django.conf import settings
 
+from config import request_log
+
 logger = logging.getLogger("reservations.marketplace")
 
 SERVICE_NAME = "reservations"
@@ -50,6 +52,9 @@ def _request(method, path, payload=None, internal=False):
     """(status, body) from Marketplace. Raises MarketplaceUnavailable when the
     outcome is unknown: timeout, connection failure or a 5xx answer."""
     headers = {"Accept": "application/json"}
+    # LP-91: the request ID of the customer's click goes on to Marketplace.
+    if request_log.current_request_id():
+        headers[request_log.HEADER] = request_log.current_request_id()
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
