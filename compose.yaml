@@ -152,6 +152,9 @@ services:
       # LP-25: minutes an order is held. Put PICKUP_HOLD_MINUTES=2 in
       # compose.env to show expiry in a demo.
       PICKUP_HOLD_MINUTES: ${PICKUP_HOLD_MINUTES:-60}
+      # LP-90: order events go to a Redis Stream after each order change.
+      # Optional: without Redis they wait in the outbox table.
+      REDIS_URL: redis://redis:6379/1
       DEMO_CLOCK_FILE: /demo-clock/clock.json
     volumes: &reservations-volumes
       # Only Accounts' public key, read-only, as for Marketplace.
@@ -182,6 +185,18 @@ services:
     environment: *reservations-environment
     volumes: *reservations-volumes
     command: ["python", "manage.py", "run_timers", "--every", "60"]
+
+  # LP-90: reads the order events stream and applies each event once
+  # (duplicates skipped). Same image and database as Reservations.
+  events:
+    build: ./services/reservations
+    restart: unless-stopped
+    depends_on:
+      reservations:
+        condition: service_healthy
+    environment: *reservations-environment
+    volumes: *reservations-volumes
+    command: ["python", "manage.py", "consume_events"]
 
   web:
     <<: *service-defaults
