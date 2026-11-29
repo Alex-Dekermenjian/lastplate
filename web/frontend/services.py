@@ -18,6 +18,8 @@ from django.views.decorators.debug import sensitive_variables
 
 from config import request_log
 
+from . import resilience
+
 
 def _add_request_id(headers):
     """LP-91: the same X-Request-ID on every call made for one page request."""
@@ -56,22 +58,49 @@ def _call(service, method, path, payload=None, token=None, timeout=None, csv=Fal
         headers=headers,
     )
 
-    try:
-        with urlopen(
-            request,
-            timeout=timeout or settings.SERVICE_API_TIMEOUT_SECONDS,
-        ) as response:
-            if csv:
-                if response.headers.get_content_type() != "text/csv":
-                    raise ServiceUnavailable(service)
-                return response.status, response.read()
-            return response.status, _read_json(response)
-    except HTTPError as error:
-        if error.code >= 500:
-            raise ServiceUnavailable(service) from None
-        return error.code, _read_json(error)
-    except (URLError, TimeoutError, OSError):
+    def attempt():
+        try:
+            with urlopen(
+                request,
+                timeout=timeout or settings.SERVICE_API_TIMEOUT_SECONDS,
+            ) as response:
+                if csv:
+                    if response.headers.get_content_type() != "text/csv":
+                        raise ServiceUnavailable(service)
+                    return response.status, response.read()
+                return response.status, _read_json(response)
+        except HTTPError as error:
+            return _http_error(service, error)
+        except (URLError, TimeoutError, OSError) as error:
+            _network_error(service, error)
+
+    # LP-89: through this service's circuit breaker; only reads are retried.
+    return resilience.call(service, attempt, safe_to_retry=method in SAFE_METHODS, unavailable=ServiceUnavailable)
+
+
+# LP-89: methods that are safe to repeat. Every other call (sign-in,
+# checkout, cancel, edits) is sent once, whatever happens.
+SAFE_METHODS = ("GET", "HEAD")
+_TEMPORARY_STATUSES = (502, 503, 504)
+
+
+def _http_error(service, error):
+    """4xx: the service answered. 502/503/504: temporary (retryable for reads).
+    Any other 5xx: unknown outcome."""
+    if error.code in _TEMPORARY_STATUSES:
+        raise resilience.TemporaryError(service) from None
+    if error.code >= 500:
         raise ServiceUnavailable(service) from None
+    return error.code, _read_json(error)
+
+
+def _network_error(service, error):
+    """Refused or reset at once: temporary. A timeout or anything else:
+    unknown outcome, never retried."""
+    reason = getattr(error, "reason", error)
+    if isinstance(reason, (ConnectionRefusedError, ConnectionResetError)):
+        raise resilience.TemporaryError(service) from None
+    raise ServiceUnavailable(service) from None
 
 
 def _encode_multipart(fields=None, files=None):
@@ -149,18 +178,20 @@ def _call_multipart(
         headers=headers,
     )
 
-    try:
-        with urlopen(
-            request,
-            timeout=settings.SERVICE_API_TIMEOUT_SECONDS,
-        ) as response:
-            return response.status, _read_json(response)
-    except HTTPError as error:
-        if error.code >= 500:
-            raise ServiceUnavailable(service) from None
-        return error.code, _read_json(error)
-    except (URLError, TimeoutError, OSError):
-        raise ServiceUnavailable(service) from None
+    def attempt():
+        try:
+            with urlopen(
+                request,
+                timeout=settings.SERVICE_API_TIMEOUT_SECONDS,
+            ) as response:
+                return response.status, _read_json(response)
+        except HTTPError as error:
+            return _http_error(service, error)
+        except (URLError, TimeoutError, OSError) as error:
+            _network_error(service, error)
+
+    # LP-89: uploads go through the breaker but are never retried.
+    return resilience.call(service, attempt, safe_to_retry=False, unavailable=ServiceUnavailable)
 
 
 REGISTER_PATHS = {

@@ -196,6 +196,19 @@ EVENTS_STREAM = os.environ.get("EVENTS_STREAM", "lastplate:reservations:order-ev
 EVENTS_GROUP = os.environ.get("EVENTS_GROUP", "notifications")
 EVENTS_STREAM_MAXLEN = int(os.environ.get("EVENTS_STREAM_MAXLEN", "100000"))
 
+# LP-89: circuit breaker for Marketplace and retries for safe calls
+# (reservations/resilience.py). Off while the test suite runs, so existing
+# tests see exactly one call; the LP-89 tests switch it on.
+import sys as _sys  # noqa: E402
+
+RESILIENCE_ENABLED = os.environ.get(
+    "RESILIENCE_ENABLED", "False" if "test" in _sys.argv else "True").lower() == "true"
+CIRCUIT_FAILURE_THRESHOLD = int(os.environ.get("CIRCUIT_FAILURE_THRESHOLD", "5"))
+CIRCUIT_RESET_SECONDS = float(os.environ.get("CIRCUIT_RESET_SECONDS", "15"))
+RETRY_ATTEMPTS = int(os.environ.get("RETRY_ATTEMPTS", "2"))
+RETRY_BASE_DELAY_SECONDS = float(os.environ.get("RETRY_BASE_DELAY_SECONDS", "0.1"))
+RETRY_MAX_DELAY_SECONDS = float(os.environ.get("RETRY_MAX_DELAY_SECONDS", "1.0"))
+
 
 # LP-91: one JSON line per request (config/request_log.py), tagged with this
 # service's name.
