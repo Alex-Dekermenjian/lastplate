@@ -40,6 +40,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
 
+from . import events
 from . import marketplace_client as market
 from .checkout import item_ref
 from .collection import UNDO_WINDOW, claim_consumption
@@ -168,7 +169,9 @@ def run_timers(now=None):
     steps = (("expired", lambda: len(expire_due_orders(now))),
              ("consumed", lambda: consume_paid_orders(now)),
              ("stuck_resolved", lambda: len(resolve_stuck_orders(now))),
-             ("releases_retried", retry_pending_releases))
+             ("releases_retried", retry_pending_releases),
+             # LP-90: events that could not be sent when the order changed.
+             ("events_published", events.publish_pending))
     counts = {}
     for name, step in steps:
         try:

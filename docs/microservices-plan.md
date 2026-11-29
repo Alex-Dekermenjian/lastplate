@@ -56,8 +56,22 @@ lastplate/
   user's tokens in its server-side session and calls the service APIs. It
   contains no business rules and no domain tables. Its own small database
   (`lastplate_web`) stores only Django session rows.
-- Services call each other synchronously over HTTP with timeouts. There is no
-  message broker.
+- Services call each other synchronously over HTTP with timeouts. Requests
+  that need an answer never go through a broker.
+- **Order events (LP-90).** Reservations publishes `OrderPlaced`,
+  `OrderCancelled`, `OrderPaid` and `OrderExpired` to the Redis Stream
+  `lastplate:reservations:order-events`. `orders.change_status` writes an
+  `OutboxEvent` row in the same transaction as the status change (a
+  transactional outbox); after the commit it is sent with XADD. If Redis is
+  down the row waits and the timer job sends it later, so ordering never
+  waits for the broker. The `events` container (`manage.py consume_events`)
+  reads the stream in the consumer group `notifications`, records each
+  `event_id` in `ProcessedEvent` (unique) in the same transaction as its work
+  and skips duplicates (at least once delivery). Its work: make sure the
+  in-app notification exists, through the same idempotent function
+  `change_status` already calls, so notifications are created exactly as
+  before and never depend on the broker. Payloads carry IDs, statuses and
+  the reason only (no pickup code, phone or name).
 - **Cache (LP-86).** Marketplace keeps the public browse list
   (`GET /api/listings`) and restaurant pages (`GET /api/shops/{id}`) in Redis
   for 30-60 seconds (cache-aside, random jitter; answers carry `X-Cache: HIT`,
