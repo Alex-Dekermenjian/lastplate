@@ -1,21 +1,16 @@
-"""LP-94: getting delivery orders to the Delivery service.
+"""LP-94 / LP-98: getting delivery orders to the Delivery service.
 
-The saga step after checkout, for an order the customer wants delivered:
-
-1. Checkout saves the order (with its DeliveryRequest: address, area, phone,
-   notes) and holds the stock exactly as for pickup. Nothing waits for
-   Delivery before that.
-2. Once the order is Reserved, send_job() asks Delivery to create the job,
-   synchronously with a short timeout (delivery_client). Delivery answers
-   with the job: job_created_at is set.
-3. No answer (Delivery down or slow): the order stays Reserved and the
-   request stays unsent. The timer job (run_timers, every minute) sends it
-   again until Delivery answers; Delivery's create is idempotent by
-   order_ref, so a lost answer never makes two jobs.
-4. Compensation: when the order is cancelled (by anyone), the same
-   transaction marks cancel_requested_at; after the commit the job is
-   cancelled in Delivery, and the timer repeats that until Delivery agrees.
-   A job that was never created is simply never sent.
+LP-98: sending the order to the restaurant is synchronous and part of
+placing it. Before an order becomes Reserved ("Order placed!"),
+create_job_now() asks Delivery for the job (short timeout, LP-89 circuit
+breaker) and waits for its answer:
+- Delivery has the job: the order is placed;
+- no answer or a refusal: nothing is placed. The caller releases the stock
+  (and refunds a card payment). If the outcome was unknown (a timeout), the
+  job is cancelled as a compensation, in case Delivery did create it.
+There is no "send it later" path for creating jobs any more. Cancelling a
+job (when an order is cancelled) is still retried by the timer until
+Delivery agrees, because the order is already cancelled either way.
 """
 
 import logging
@@ -25,7 +20,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from . import delivery_client as client
-from .models import DeliveryRequest, Status
+from .models import DeliveryRequest, Order, Status
 
 logger = logging.getLogger("reservations.delivery")
 
@@ -49,36 +44,38 @@ def job_payload(order, request):
     }
 
 
-def send_job(order_pk, now=None):
-    """Ask Delivery for the job of one order, once it is due. True when
-    Delivery has it (now or already)."""
-    request = DeliveryRequest.objects.select_related("order").filter(order_id=order_pk).first()
-    if request is None or request.cancel_requested_at is not None:
+def create_job_now(order, now=None):
+    """LP-98: ask Delivery for this order's job before the order is placed.
+    True only when Delivery confirmed it has the job."""
+    request = DeliveryRequest.objects.filter(order_id=order.pk).first()
+    if request is None:
         return False
     if request.job_created_at is not None:
         return True
-    order = request.order
-    if order.status not in SENDABLE:
-        return False
     moment = now or timezone.now()
     result = client.create_job(job_payload(order, request))
     if result == client.DONE:
         DeliveryRequest.objects.filter(pk=request.pk, job_created_at__isnull=True).update(job_created_at=moment)
         return True
     DeliveryRequest.objects.filter(pk=request.pk).update(attempts=F("attempts") + 1, last_attempt_at=moment)
-    if result == client.FAULT:
+    if result == client.UNKNOWN:
+        # Delivery may have created it after all: cancel it (the timer retries).
+        DeliveryRequest.objects.filter(pk=request.pk, cancel_requested_at__isnull=True).update(
+            cancel_requested_at=moment)
+        cancel_job_quietly(order.pk)
+    else:
         logger.error("Delivery refused the job for order %s; staff must look.", order.reservation_ref)
     return False
 
 
-def send_job_quietly(order):
-    """After checkout: never raises, so placing an order never fails because
-    of Delivery. The timer retries what this could not send."""
-    try:
-        return send_job(order.pk)
-    except Exception:  # noqa: BLE001 - logged; the timer will try again
-        logger.exception("Sending the delivery job failed; the timer job will retry.")
+def send_job(order_pk, now=None):
+    """True when Delivery has the job of this placed order (LP-95 steps
+    check it before moving one). Since LP-98 every placed delivery order
+    already has its job, so this only asks again if that was never confirmed."""
+    order = Order.objects.filter(pk=order_pk).first()
+    if order is None or order.status not in SENDABLE:
         return False
+    return create_job_now(order, now)
 
 
 def request_cancel(order, moment):
@@ -117,13 +114,10 @@ def cancel_job_quietly(order_pk):
 
 
 def sync_pending(limit=BATCH):
-    """Timer step: send jobs Delivery does not have yet, and cancellations it
-    has not confirmed. Returns how many were completed."""
-    unsent = DeliveryRequest.objects.filter(job_created_at__isnull=True, cancel_requested_at__isnull=True,
-                                            order__status__in=SENDABLE).order_by("id")
+    """Timer step: cancellations Delivery has not confirmed yet. (Since LP-98
+    jobs are never created later: an order is only placed once Delivery has
+    its job.) Returns how many were completed."""
     uncancelled = DeliveryRequest.objects.filter(cancel_requested_at__isnull=False,
                                                  job_cancelled_at__isnull=True).order_by("id")
-    done = sum(1 for order_pk in list(unsent.values_list("order_id", flat=True)[:limit]) if send_job(order_pk))
-    done += sum(1 for order_pk in list(uncancelled.values_list("order_id", flat=True)[:limit])
-                if cancel_job(order_pk))
-    return done
+    return sum(1 for order_pk in list(uncancelled.values_list("order_id", flat=True)[:limit])
+               if cancel_job(order_pk))

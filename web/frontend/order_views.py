@@ -175,9 +175,12 @@ def tracking_for_display(order, tracking=None):
         "status": order.get("status") or "",
         "status_label": status_label,
         "step": step,
+        # LP-98: a cancelled order shows the steps it reached, then "Cancelled".
         "steps": [{"step": key, "label": label, "time": _clock_time(times.get(key)),
                    "done": not cancelled and index <= current, "current": not cancelled and index == current}
-                  for index, (key, label) in enumerate(DELIVERY_STEPS)],
+                  for index, (key, label) in enumerate(DELIVERY_STEPS) if not cancelled or index <= current]
+        + ([{"step": "CANCELLED", "label": "Cancelled", "time": "", "done": True, "current": True}]
+           if cancelled else []),
         "courier_name": (tracking.get("courier_name") or "") if on_the_way else "",
         "courier_phone": (tracking.get("courier_phone") or "") if on_the_way else "",
         "eta": _clock_time(tracking.get("estimated_arrival")) if open_ else "",
@@ -288,7 +291,8 @@ def order_detail(request, reservation_ref):
     if order["is_delivery"]:
         # LP-95: the timeline; the page then refreshes it on its own.
         order["tracking"] = tracking_for_display(data, _tracking_of(request, reservation_ref))
-    return render(request, template, {"order": order})
+    # LP-98: "Order placed!" right after placing (cash) or paying (card).
+    return render(request, template, {"order": order, "placed": request.GET.get("placed") == "1" and order["active"]})
 
 
 @customer_required
@@ -378,8 +382,9 @@ def order_pay(request, reservation_ref):
         from .cart import empty_cart, save_cart
 
         save_cart(request, empty_cart())
-        messages.success(request, "Paid online. Your order is reserved.")
-        return redirect("order-detail", reservation_ref=reservation_ref)
+        from .cart import placed_url
+
+        return redirect(placed_url(reservation_ref))
     if status == 400:
         # Not a test card, or a bad expiry or CVC: nothing charged, try again.
         return render(request, PAY_TEMPLATE, {**context, "error": data.get("detail") or "Check your card details."},

@@ -22,6 +22,19 @@ URL = "/api/notifications"
 READ_URL = "/api/notifications/read"
 
 
+def forget_order_placed():
+    """LP-98 also tells the customer "Order placed!" when an order is placed.
+    These LP-41 tests are about the other events, so that one is set aside."""
+    Notification.objects.filter(kind=NotificationKind.ORDER_PLACED).delete()
+
+
+class LP41TimerTestCase(TimerTestCase):
+    def place(self, *items):
+        order = super().place(*items)
+        forget_order_placed()
+        return order
+
+
 def deadline_in(order, minutes, seconds=0):
     """Move the order's pick-up-by to `minutes` from now."""
     Order.objects.filter(pk=order.pk).update(pick_up_by=timezone.now() + timedelta(minutes=minutes, seconds=seconds))
@@ -29,7 +42,7 @@ def deadline_in(order, minutes, seconds=0):
     return order
 
 
-class EventNotificationTests(TimerTestCase):
+class EventNotificationTests(LP41TimerTestCase):
     """Done when: the customer gets a notification when the restaurant cancels
     (with the reason) and when an order expires."""
 
@@ -94,7 +107,7 @@ class EventNotificationTests(TimerTestCase):
         self.assertEqual(Notification.objects.count(), 0)
 
 
-class SentOnceTests(TimerTestCase):
+class SentOnceTests(LP41TimerTestCase):
     """Done when: the same notification is never sent twice. Tests: one
     notification per event."""
 
@@ -136,7 +149,7 @@ class SentOnceTests(TimerTestCase):
                                  (second.pk, NotificationKind.EXPIRED)]))
 
 
-class ReminderTests(TimerTestCase):
+class ReminderTests(LP41TimerTestCase):
     """Done when: the customer gets a notification when there are 10 minutes
     left to pick up. Tests: reminder sent once."""
 
@@ -211,6 +224,7 @@ class NotificationApiTests(MyOrdersApiTestCase):
         super().setUp()
         self.mine = make_order()
         self.theirs = make_order(customer=OTHER_CUSTOMER)
+        forget_order_placed()
         notify(self.mine, NotificationKind.EXPIRED, "Mine expired.", timezone.now() - timedelta(minutes=5))
         notify(self.mine, NotificationKind.SHOP_CANCELLED, "Mine cancelled.")
         notify(self.theirs, NotificationKind.EXPIRED, "Theirs expired.")

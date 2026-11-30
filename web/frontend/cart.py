@@ -298,7 +298,17 @@ def view_cart(request):
         "delivery_form": cart.get("delivery_form") or {},
         # LP-96: cash stays the default.
         "online_chosen": cart.get("payment_method") == "ONLINE",
+        # LP-98: the wording follows the choices (the page updates it as they change).
+        **_texts_for(cart, first_offer, total),
     })
+
+
+def _texts_for(cart, first_offer, total):
+    option = delivery_option(first_offer, total) if first_offer else None
+    delivery_chosen = bool(option) and cart.get("fulfilment") == "DELIVERY"
+    label, help_text = checkout_texts(delivery_chosen, cart.get("payment_method") == "ONLINE")
+    return {"total_label": label, "pay_help": help_text,
+            "shown_total": option["total"] if delivery_chosen else total}
 
 
 def _problem_text(cart, problem):
@@ -336,6 +346,26 @@ def _apply_problems(request, cart, problems):
 
 
 DELIVERY_INPUTS = {"address": 255, "area": 100, "phone": 32, "notes": 500}
+
+
+def placed_url(reservation_ref):
+    """LP-98: the order page, opened on its "Order placed!" screen."""
+    from django.urls import reverse
+
+    return f"{reverse('order-detail', args=[reservation_ref])}?placed=1"
+
+
+# LP-98: what the total and the line under Reserve say, for each choice.
+TOTAL_LABELS = {"cash_pickup": "Total, paid in cash at pickup", "cash_delivery": "Total, paid in cash on delivery",
+                "online": "Total, paid online now"}
+PAY_HELP = {"cash_pickup": "We hold the food for you; you pay in cash at pickup.",
+            "cash_delivery": "We send your order to the restaurant; you pay in cash on delivery.",
+            "online": "You pay on the next page; nothing to pay when you get your food."}
+
+
+def checkout_texts(delivery_chosen, online_chosen):
+    key = "online" if online_chosen else ("cash_delivery" if delivery_chosen else "cash_pickup")
+    return TOTAL_LABELS[key], PAY_HELP[key]
 
 
 def delivery_from_post(post):
@@ -385,6 +415,8 @@ def checkout(request):
         if delivery is not None:
             cart["fulfilment"], cart["delivery_form"] = "DELIVERY", delivery
             save_cart(request, cart)
+            # LP-98: one phone for delivery, for the driver and the restaurant.
+            phone = delivery["phone"]
             args = (key, lines, phone, delivery)
         elif cart.pop("fulfilment", None):
             save_cart(request, cart)
@@ -408,7 +440,7 @@ def checkout(request):
     if status in (200, 201) and data.get("pickup_code") and data.get("reservation_ref"):
         # LP-78: straight to the order page the customer shows at the counter.
         save_cart(request, empty_cart())
-        return redirect("order-detail", reservation_ref=data["reservation_ref"])
+        return redirect(placed_url(data["reservation_ref"]))
     if status == 202:
         messages.warning(request, data.get("detail") or TRY_AGAIN)
         return redirect("cart")
@@ -418,7 +450,7 @@ def checkout(request):
         messages.error(request, "Something in your cart changed, so nothing was reserved. Please check it below.")
         return redirect("cart")
 
-    if data.get("code") in ("request_key_reused", "not_reserved"):
+    if data.get("code") in ("request_key_reused", "not_reserved", "restaurant_unreachable"):
         new_attempt(cart)
         save_cart(request, cart)
     messages.error(request, data.get("detail") or TRY_AGAIN)

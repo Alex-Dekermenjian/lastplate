@@ -164,7 +164,8 @@ class DuplicatesIgnoredTests(EventsTestCase):
         # The broker delivers the same entries again (at least once).
         self.stream.delivered = 0
         self.assertEqual(events.consume_once(self.stream, "c1"), (0, 2))
-        self.assertEqual(Notification.objects.filter(order=order).count(), 1)
+        # LP-98: placing it also said "Order placed!"; the cancellation once.
+        self.assertEqual(Notification.objects.filter(order=order, kind=NotificationKind.SHOP_CANCELLED).count(), 1)
 
     def test_an_event_not_acknowledged_before_a_crash_is_read_again(self):
         order = self.committed(lambda: order_with(Status.CONFIRMED))

@@ -34,7 +34,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from . import marketplace_client as market
-from .delivery_jobs import send_job_quietly
+from . import delivery_jobs
 from .models import Actor, DeliveryRequest, Fulfilment, Order, OrderLine, PaymentMethod, Status, SyncState
 from .orders import InvalidStatusChange, LineSnapshot, change_status, create_order
 
@@ -462,6 +462,25 @@ def _give_up(order, held_lines, problems, reason):
     raise CheckoutRefused("cart_changed", "Something in your cart changed. Nothing was reserved.", 409, problems)
 
 
+RESTAURANT_UNREACHABLE = "We couldn't reach the restaurant, nothing was charged, please try again"
+RESTAURANT_UNREACHABLE_REASON = "Restaurant unreachable"
+
+
+def _restaurant_unreachable(order, held_lines):
+    """LP-98: Delivery did not confirm the job, so nothing is placed: the
+    order becomes NOT_RESERVED (never shown) and every held item is released."""
+    try:
+        order = change_status(order, Status.NOT_RESERVED, actor=Actor.SYSTEM, reason=RESTAURANT_UNREACHABLE_REASON,
+                              sync_state=SyncState.RELEASE_PENDING if held_lines else SyncState.SYNCED,
+                              expected_status=Status.PROCESSING)
+    except InvalidStatusChange:
+        order = Order.objects.get(pk=order.pk)
+    released = all(market.release(item_ref(order, line.listing_id), line.listing_id) for line in held_lines)
+    if held_lines and released:
+        _set_sync_state(order, SyncState.SYNCED)
+    raise CheckoutRefused("restaurant_unreachable", RESTAURANT_UNREACHABLE, 409)
+
+
 def _hold_items(order, offers, now):
     """Steps 3-5 for a PROCESSING order (new, or continued by a retry)."""
     lines = list(order.lines.all())
@@ -492,6 +511,11 @@ def _hold_items(order, offers, now):
         # A late answer after the window closed (plan §6, case 1).
         return _give_up(order, held, [{"listing_id": None, "title": "", "code": "pickup_ended",
                                        "detail": "Pickup ended."}], "Pickup ended before confirmation")
+    # LP-98: a cash delivery order goes to the restaurant (the Delivery
+    # service) before it is placed; a card order goes after its payment.
+    if order.is_delivery and order.payment_method != PaymentMethod.ONLINE \
+            and not delivery_jobs.create_job_now(order):
+        return _restaurant_unreachable(order, held)
     # LP-96: Pay online waits for the payment with the stock held; cash is
     # Reserved at once, exactly as before.
     target = Status.PAYMENT_PENDING if order.payment_method == PaymentMethod.ONLINE else Status.CONFIRMED
@@ -509,13 +533,11 @@ def place_order(customer_user_id, request_key, lines, now=None, customer_first_n
     CheckoutRefused (nothing reserved) or TryAgain (outcome unknown).
 
     LP-94: with fulfilment DELIVERY and the delivery details, the order is a
-    delivery order; once it is Reserved, its job is sent to Delivery
-    (delivery_jobs), which never decides whether the order is placed."""
-    result = _place_order(customer_user_id, request_key, lines, now, customer_first_name, customer_phone,
-                          fulfilment, delivery, payment_method)
-    if result.order.is_delivery:
-        send_job_quietly(result.order)
-    return result
+    delivery order. LP-98: a cash delivery order is placed only once the
+    Delivery service confirmed it has the job (synchronous); otherwise
+    nothing is placed and the stock is released."""
+    return _place_order(customer_user_id, request_key, lines, now, customer_first_name, customer_phone,
+                        fulfilment, delivery, payment_method)
 
 
 def _place_order(customer_user_id, request_key, lines, now, customer_first_name, customer_phone,

@@ -82,7 +82,10 @@ class ReserveButtonTests(CheckoutTestCase):
         self.assertEqual(sent_key, key)
         self.assertEqual(lines, [{"listing_id": 42, "quantity": 1, "expected_unit_price": "4.50"},
                                  {"listing_id": 43, "quantity": 1, "expected_unit_price": "3.00"}])
-        self.assertEqual(response.redirect_chain[-1][0], reverse("order-detail", args=[ORDER["reservation_ref"]]))
+        # LP-98: on the "Order placed!" screen of the order page.
+        self.assertEqual(response.redirect_chain[-1][0],
+                         reverse("order-detail", args=[ORDER["reservation_ref"]]) + "?placed=1")
+        self.assertContains(response, "Order placed!")
         for text in ("TM9AY3", "Pay $7.50 in cash at pickup.", "Pick up by <strong>19:15</strong>", "(Thu 19 Nov)",
                      "Cedar Bakery"):
             self.assertContains(response, text)

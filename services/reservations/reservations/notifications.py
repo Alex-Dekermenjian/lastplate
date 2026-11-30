@@ -56,6 +56,12 @@ def notify(order, kind, message, now=None):
 def on_status_change(order, from_status, to_status, actor, reason, moment):
     """Called by orders.change_status inside its transaction, after the history
     row is written. Only orders the customer could see (they were Reserved)."""
+    # LP-98: the order is placed (cash at once; card after its payment;
+    # delivery once the restaurant's side has it).
+    if to_status == Status.CONFIRMED and from_status in (Status.PROCESSING, Status.PAYMENT_PENDING):
+        notify(order, NotificationKind.ORDER_PLACED,
+               f"Order placed! We sent it to {order.shop_name or 'the restaurant'}.", moment)
+        return
     if from_status != Status.CONFIRMED:
         return
     if to_status == Status.EXPIRED:
@@ -78,23 +84,24 @@ DELIVERY_STEP_KINDS = {
 }
 
 
-def delivery_step_message(order, step):
-    shop = order.shop_name or "The restaurant"
+def delivery_step_message(order, step, courier_name=""):
+    """LP-98 wording, one per step."""
+    shop = order.shop_name or "the restaurant"
     return {
-        "ACCEPTED": f"{shop} accepted your delivery order.",
-        "PREPARING": f"{shop} is preparing your order.",
-        "OUT_FOR_DELIVERY": f"Your order from {shop} is on the way.",
-        "DELIVERED": f"Your order from {shop} was delivered. Enjoy!",
+        "ACCEPTED": f"Accepted by {shop}",
+        "PREPARING": "Your food is being prepared",
+        "OUT_FOR_DELIVERY": f"Out for delivery with {courier_name}" if courier_name else "Out for delivery",
+        "DELIVERED": "Delivered. Enjoy!",
     }[str(step)]
 
 
-def on_delivery_step(order, step, moment):
+def on_delivery_step(order, step, moment, courier_name=""):
     """Called by delivery_steps.advance inside its transaction, and again by
     the LP-90 consumer for the step's event: one row per order and step."""
     kind = DELIVERY_STEP_KINDS.get(str(step))
     if kind is None:
         return False
-    return notify(order, kind, delivery_step_message(order, step), moment)
+    return notify(order, kind, delivery_step_message(order, step, courier_name), moment)
 
 
 # LP-96: one notification for each payment outcome.

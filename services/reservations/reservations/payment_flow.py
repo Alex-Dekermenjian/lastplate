@@ -102,10 +102,16 @@ def pay(ref, customer_user_id, card, now=None):
             Order.objects.filter(pk=order.pk).update(
                 paid_online_at=moment, payment_transaction_id=body.get("transaction_id"),
                 card_last4=str(body.get("card_last4") or "")[:4])
-            order = change_status(order, Status.CONFIRMED, actor=Actor.CUSTOMER, reason="Paid online",
-                                  expected_status=Status.PAYMENT_PENDING, now=moment)
-            notifications.on_payment(order, "SUCCEEDED", moment)
-            events.record_payment(order, events.PAYMENT_SUCCEEDED, moment)
+            order.paid_online_at = moment
+            if order.is_delivery and not delivery_jobs.create_job_now(order):
+                # LP-98: the restaurant (Delivery) could not take the order:
+                # refund the card at once (compensation), cancel, release.
+                outcome = _undo_paid_order(order, moment)
+            else:
+                order = change_status(order, Status.CONFIRMED, actor=Actor.CUSTOMER, reason="Paid online",
+                                      expected_status=Status.PAYMENT_PENDING, now=moment)
+                notifications.on_payment(order, "SUCCEEDED", moment)
+                events.record_payment(order, events.PAYMENT_SUCCEEDED, moment)
         else:
             if result in (client.DECLINED, client.FAILED):
                 message = (body or {}).get("failure_message") or "Card declined"
@@ -131,9 +137,26 @@ def pay(ref, customer_user_id, card, now=None):
         if order.refund_state == RefundState.REFUND_PENDING:
             refund_quietly(order.pk)
         raise outcome
-    if order.is_delivery:
-        delivery_jobs.send_job_quietly(order)
     return Order.objects.get(pk=order.pk)
+
+
+def _undo_paid_order(order, moment):
+    """LP-98: the card was charged but the restaurant could not take the
+    order. Refund synchronously (the timer retries if Payment did not
+    answer), cancel the order and say so. The stock is released by pay()."""
+    from .checkout import RESTAURANT_UNREACHABLE, RESTAURANT_UNREACHABLE_REASON
+
+    result, body = client.refund(order.reservation_ref, RESTAURANT_UNREACHABLE_REASON)
+    if result == client.DONE and body is not None:
+        Order.objects.filter(pk=order.pk).update(refund_state=RefundState.REFUNDED, refunded_at=moment)
+    else:
+        Order.objects.filter(pk=order.pk).update(refund_state=RefundState.REFUND_PENDING)
+    order = change_status(order, Status.CANCELLED, actor=Actor.CUSTOMER, reason=RESTAURANT_UNREACHABLE_REASON,
+                          sync_state=SyncState.RELEASE_PENDING, expected_status=Status.PAYMENT_PENDING, now=moment)
+    if result == client.DONE and body is not None:
+        notifications.on_payment(order, "REFUNDED", moment)
+        events.record_payment(order, events.PAYMENT_REFUNDED, moment)
+    return PayRefused("restaurant_unreachable", RESTAURANT_UNREACHABLE, 409)
 
 
 # --- Refunds (compensation) ---------------------------------------------------

@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from django.test import override_settings
 
 from . import delivery_client, timers
-from .models import DeliveryRequest, Fulfilment, Notification, Order, Status
+from .models import DeliveryRequest, Fulfilment, Notification, NotificationKind, Order, Status
 from .test_lp19_checkout import URL, CheckoutTestCase
 
 # The real functions, kept before FakeDelivery patches the module in setUp.
@@ -189,21 +189,20 @@ class DeliveryJobSagaTests(DeliveryTestCase):
                          (WHERE["address"], "Hamra", WHERE["phone"], "Ring twice", "2.00"))
         self.assertIsNotNone(DeliveryRequest.objects.get().job_created_at)
 
-    def test_delivery_down_still_places_the_order_and_the_timer_sends_the_job_later(self):
+    def test_delivery_down_places_nothing_and_releases_the_stock(self):
+        # LP-98: sending the order to the restaurant is part of placing it.
         self.delivery.down = True
-        response = self.deliver((41, 1))
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(Order.objects.get().status, Status.CONFIRMED)
-        request = DeliveryRequest.objects.get()
-        self.assertIsNone(request.job_created_at)
-        self.assertEqual(request.attempts, 1)
-
-        self.assertEqual(timers.run_timers()["delivery_jobs_synced"], 0)  # still down
+        response = self.deliver((41, 2))
+        self.assertEqual((response.status_code, response.json()["code"]), (409, "restaurant_unreachable"))
+        self.assertEqual(response.json()["detail"],
+                         "We couldn't reach the restaurant, nothing was charged, please try again")
+        self.assertEqual(Order.objects.get().status, Status.NOT_RESERVED)
+        self.assertEqual(self.market.free(41), 3)
+        self.assertEqual(self.client.get(URL).json()["orders"], [])
+        # The outcome was unknown, so the job is cancelled in case it exists.
         self.delivery.down = False
         self.assertEqual(timers.run_timers()["delivery_jobs_synced"], 1)
-        self.assertIsNotNone(DeliveryRequest.objects.get().job_created_at)
-        self.assertEqual(len(self.delivery.jobs), 1)
-        self.assertEqual(timers.run_timers()["delivery_jobs_synced"], 0)  # nothing left to send
+        self.assertEqual(self.delivery.created, [])
 
     def test_a_cancelled_order_cancels_its_job(self):
         ref = self.deliver((41, 1)).json()["reservation_ref"]
@@ -223,11 +222,11 @@ class DeliveryJobSagaTests(DeliveryTestCase):
         self.assertEqual(self.delivery.jobs[ref]["status"], "CANCELLED")
         self.assertIsNotNone(DeliveryRequest.objects.get().job_cancelled_at)
 
-    def test_a_job_never_sent_is_not_sent_after_the_order_is_cancelled(self):
+    def test_a_failed_checkout_never_creates_a_job_later(self):
         self.delivery.down = True
-        ref = self.deliver((41, 1)).json()["reservation_ref"]
-        self.client.post(f"{URL}/{ref}/cancel")
+        self.deliver((41, 1))
         self.delivery.down = False
+        timers.run_timers()
         timers.run_timers()
         self.assertEqual(self.delivery.created, [])
 
@@ -238,7 +237,7 @@ class DeliveryJobSagaTests(DeliveryTestCase):
         timers.expire_due_orders(now=order.pick_up_by + timedelta(minutes=5))
         order.refresh_from_db()
         self.assertEqual(order.status, Status.CONFIRMED)
-        self.assertFalse(Notification.objects.exists())
+        self.assertFalse(Notification.objects.exclude(kind=NotificationKind.ORDER_PLACED).exists())
 
     def test_the_address_and_phone_are_hidden_once_the_order_is_closed(self):
         ref = self.deliver((41, 1)).json()["reservation_ref"]
