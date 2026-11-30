@@ -196,7 +196,9 @@ class ReservedAgainTests(RewindTestCase):
 
         self.rewind(beirut(18, 30))
 
-        self.assertFalse(Notification.objects.exists())
+        # Only what happened after 18:30 goes. The notice from when the order was
+        # placed (17:00, LP-98) was true then and stays.
+        self.assertFalse(Notification.objects.filter(kind=NotificationKind.EXPIRED).exists())
         self.assertFalse(StrikeRemoval.objects.exists())
 
     def test_it_can_expire_again_when_the_clock_passes_the_pick_up_time(self):
@@ -235,7 +237,7 @@ class ReservedAgainTests(RewindTestCase):
         self.rewind(beirut(17, 15))
 
         self.assertReservedAgain()
-        self.assertFalse(Notification.objects.filter(order=self.order).exists())
+        self.assertFalse(Notification.objects.filter(order=self.order, kind=NotificationKind.SHOP_CANCELLED).exists())
 
     def test_a_cancellation_before_the_new_time_stays(self):
         self.end(Status.CANCELLED, beirut(17, 30), actor=Actor.CUSTOMER, sync_state=SyncState.RELEASE_PENDING)
