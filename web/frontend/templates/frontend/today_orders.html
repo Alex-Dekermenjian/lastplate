@@ -63,10 +63,16 @@
     <article class="owner-order">
       <h2><span class="order-code__value">{{ order.pickup_code }}</span> · {{ order.customer_first_name }}</h2>
       <p>{{ order.branch_name }} · {{ order.status_label }}</p>
+      {% if order.is_delivery %}
+        {# LP-94: where to deliver, as the customer entered it. #}
+        <p class="owner-order__delivery"><span class="badge">Delivery</span> to {{ order.delivery.area }}{% if order.delivery.address %}: {{ order.delivery.address }}{% endif %}</p>
+        {% if order.delivery.phone %}<p>Phone for the driver: {{ order.delivery.phone }}</p>{% endif %}
+        {% if order.delivery.notes %}<p>Notes: {{ order.delivery.notes }}</p>{% endif %}
+      {% endif %}
       <ul>{% for item in order.items %}<li>{{ item.quantity }} × {{ item.title }}</li>{% endfor %}</ul>
-      <p>{% if order.active %}Cash to collect:{% else %}Cash received:{% endif %} <strong>${{ order.total|floatformat:2 }}</strong></p>
+      <p>{% if order.active %}Cash to collect:{% else %}Cash received:{% endif %} <strong>${{ order.total|floatformat:2 }}</strong>{% if order.is_delivery %} <span class="muted">(incl. ${{ order.delivery_fee }} delivery fee)</span>{% endif %}</p>
       {% if order.active %}
-        <p>Pick up by <strong>{{ order.pick_up_by_time }}</strong> · <span class="countdown"{% if not order.time_passed %} data-deadline="{{ order.deadline_iso }}"{% endif %}>{{ order.countdown }}</span></p>
+        {% if not order.is_delivery %}<p>Pick up by <strong>{{ order.pick_up_by_time }}</strong> · <span class="countdown"{% if not order.time_passed %} data-deadline="{{ order.deadline_iso }}"{% endif %}>{{ order.countdown }}</span></p>{% endif %}
         {% if order.customer_phone %}<p>Customer phone: {{ order.customer_phone }}</p>{% endif %}
         <a href="{% url 'pickup-code' %}?branch_id={{ order.branch_id }}">Enter pickup code</a>
         {% if not order.time_passed %}

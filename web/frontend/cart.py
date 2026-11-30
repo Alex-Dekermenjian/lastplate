@@ -223,6 +223,8 @@ def update_cart(request, listing_id):
 def view_cart(request):
     cart = get_cart(request)
     lines, total, unavailable = [], Decimal("0"), False
+    # LP-94: the branch's delivery settings, from the first offer still on sale.
+    first_offer = None
 
     for key, quantity in cart["lines"].items():
         try:
@@ -231,6 +233,8 @@ def view_cart(request):
             unavailable = True
             break
         free = int(offer.get("free_quantity") or 0) if offer else 0
+        if free and first_offer is None:
+            first_offer = offer
         if not free:
             # Sold out, unpublished or pickup ended: greyed out, not counted.
             lines.append({"id": int(key), "title": cart.get("titles", {}).get(key, "This food"),
@@ -276,6 +280,10 @@ def view_cart(request):
         "lines": lines,
         "total": total,
         "unavailable": unavailable,
+        # LP-94: shown only when the branch delivers; pickup stays the default.
+        "delivery": delivery_option(first_offer, total) if first_offer else None,
+        "delivery_chosen": cart.get("fulfilment") == "DELIVERY",
+        "delivery_form": cart.get("delivery_form") or {},
     })
 
 
@@ -313,6 +321,28 @@ def _apply_problems(request, cart, problems):
     cart["problems"] = shown
 
 
+DELIVERY_INPUTS = {"address": 255, "area": 100, "phone": 32, "notes": 500}
+
+
+def delivery_from_post(post):
+    """LP-94: the delivery details the customer typed, or None for pickup.
+    Reservations checks them (and the area against the branch's areas)."""
+    if post.get("fulfilment") != "DELIVERY":
+        return None
+    return {name: post.get(f"delivery_{name}", "").strip()[:size] for name, size in DELIVERY_INPUTS.items()}
+
+
+def delivery_option(offer, items_total):
+    """LP-94: what the cart page offers for delivery, from the branch's
+    settings Marketplace sent with the offer; None when it does not deliver."""
+    block = offer.get("delivery") if isinstance(offer, dict) and isinstance(offer.get("delivery"), dict) else {}
+    if block.get("enabled") is not True or not block.get("areas"):
+        return None
+    fee = money(block.get("fee"))
+    return {"fee": fee, "areas": [area for area in block["areas"] if isinstance(area, str)],
+            "total": items_total + fee}
+
+
 @customer_required
 @require_POST
 def checkout(request):
@@ -335,6 +365,15 @@ def checkout(request):
     try:
         phone = request.POST.get("customer_phone", "").strip()
         args = (key, lines, phone) if phone else (key, lines)
+        # LP-94: Delivery only when the customer chose it; pickup sends
+        # exactly what it always did.
+        delivery = delivery_from_post(request.POST)
+        if delivery is not None:
+            cart["fulfilment"], cart["delivery_form"] = "DELIVERY", delivery
+            save_cart(request, cart)
+            args = (key, lines, phone, delivery)
+        elif cart.pop("fulfilment", None):
+            save_cart(request, cart)
         status, data = authenticated_call(request, services.create_reservation, *args)
     except ServiceUnavailable:
         # Unknown outcome: keep the same key, so pressing again continues it.

@@ -22,6 +22,7 @@ more items from one branch:
    timer exists, items held for an order that is never retried stay held.
 """
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -33,8 +34,13 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from . import marketplace_client as market
-from .models import Actor, Order, OrderLine, Status, SyncState
+from .delivery_jobs import send_job_quietly
+from .models import Actor, DeliveryRequest, Fulfilment, Order, OrderLine, Status, SyncState
 from .orders import InvalidStatusChange, LineSnapshot, change_status, create_order
+
+# LP-94: a phone number the driver can call.
+DELIVERY_PHONE = re.compile(r"^[+0-9 ()-]{6,32}$")
+DELIVERY_FIELDS = ("address", "area", "phone", "notes")
 
 MAX_ACTIVE_ORDERS = 2
 MAX_LINES = 20
@@ -156,6 +162,57 @@ def parse_items(lines):
     return items
 
 
+def parse_delivery(fulfilment, delivery):
+    """LP-94: None for a pickup order (the default, exactly as before), else
+    the delivery details the customer typed, checked. Raises CheckoutRefused
+    (400): nothing is saved."""
+    if fulfilment in (None, "", Fulfilment.PICKUP):
+        return None
+    if fulfilment != Fulfilment.DELIVERY:
+        raise CheckoutRefused("invalid_request", "fulfilment must be PICKUP or DELIVERY.", 400)
+    if not isinstance(delivery, dict):
+        raise CheckoutRefused("invalid_delivery", "Enter the delivery address, area and phone number.", 400)
+
+    def text(name, low, high, detail):
+        value = delivery.get(name, "")
+        value = value.strip() if isinstance(value, str) else None
+        if value is None or not low <= len(value) <= high:
+            raise CheckoutRefused("invalid_delivery", detail, 400, [{"field": name, "detail": detail}])
+        return value
+
+    details = {
+        "address": text("address", 5, 255, "Enter the delivery address (street, building and floor)."),
+        "area": text("area", 2, 100, "Choose the area to deliver to."),
+        "phone": text("phone", 6, 32, "Enter a phone number the driver can call."),
+        "notes": text("notes", 0, 500, "Notes can be at most 500 characters."),
+    }
+    if not DELIVERY_PHONE.match(details["phone"]):
+        detail = "Enter a phone number the driver can call."
+        raise CheckoutRefused("invalid_delivery", detail, 400, [{"field": "phone", "detail": detail}])
+    return details
+
+
+def _delivery_fee(items, delivery):
+    """LP-94: the fee for delivering this cart, from Marketplace's answer for
+    the offers (never from the browser). Raises CheckoutRefused (409) when
+    the branch does not deliver, or not to the customer's area."""
+    first = items[0].offer
+    block = first.get("delivery") if isinstance(first.get("delivery"), dict) else {}
+    branch = first.get("branch") if isinstance(first.get("branch"), dict) else {}
+    shop = first.get("shop") if isinstance(first.get("shop"), dict) else {}
+    place = shop.get("name") or "This restaurant"
+    if (shop.get("branch_count") or 1) > 1 and branch.get("name"):
+        place = f"{place} · {branch['name']}"
+    fee = _money(block.get("fee"))
+    if block.get("enabled") is not True or fee is None or fee < 0:
+        raise CheckoutRefused("delivery_unavailable", f"{place} doesn't deliver. Choose pickup instead.", 409)
+    areas = {str(area).strip().lower() for area in block.get("areas") or [] if isinstance(area, str)}
+    if delivery["area"].lower() not in areas:
+        raise CheckoutRefused("area_not_served",
+                              f"{place} doesn't deliver to {delivery['area']}. Choose another area or pickup.", 409)
+    return fee
+
+
 def _limit_of(offer):
     """LP-84: the offer's most units per customer, or None when it has no limit."""
     limit = offer.get("max_per_customer")
@@ -194,9 +251,11 @@ def _limit_problems(customer_user_id, items):
     return problems
 
 
-def _recheck(items, now, customer_user_id=None):
+def _recheck(items, now, customer_user_id=None, delivery=None):
     """Step 1: every item is still on sale, with enough left, at the same price,
-    and within the offer's limit per customer (LP-84)."""
+    and within the offer's limit per customer (LP-84). LP-94: for a delivery,
+    the branch delivers to the customer's area; returns the delivery fee
+    (None for pickup)."""
     problems = []
     for item in items:
         try:
@@ -233,6 +292,7 @@ def _recheck(items, now, customer_user_id=None):
                          "detail": "An order holds food from one restaurant branch only."})
     if problems:
         raise CheckoutRefused("cart_changed", "Something in your cart changed. Nothing was reserved.", 409, problems)
+    return _delivery_fee(items, delivery) if delivery is not None else None
 
 
 def _original_price(offer):
@@ -279,24 +339,35 @@ def _lock_customer(customer_user_id):
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [int(customer_user_id)])
 
 
-def _same_cart(order, items):
+def _same_delivery(order, delivery):
+    """LP-94: a retry asks for the same pickup or the same delivery."""
+    if order.fulfilment != (Fulfilment.DELIVERY if delivery is not None else Fulfilment.PICKUP):
+        return False
+    if delivery is None:
+        return True
+    saved = DeliveryRequest.objects.filter(order=order).first()
+    return saved is not None and all(getattr(saved, name) == delivery[name] for name in DELIVERY_FIELDS)
+
+
+def _same_cart(order, items, delivery=None):
     lines = {(line.listing_id, line.quantity) for line in order.lines.all()}
-    return lines == {(item.listing_id, item.quantity) for item in items}
+    return lines == {(item.listing_id, item.quantity) for item in items} and _same_delivery(order, delivery)
 
 
-def _existing(customer_user_id, request_key, items):
+def _existing(customer_user_id, request_key, items, delivery=None):
     order = Order.objects.filter(customer_user_id=customer_user_id, request_key=request_key).first()
-    if order is not None and not _same_cart(order, items):
+    if order is not None and not _same_cart(order, items, delivery):
         raise CheckoutRefused("request_key_reused",
                               "This checkout was already used for a different cart. Please reload your cart.", 409)
     return order
 
 
-def _save_processing_order(customer_user_id, request_key, items, now, customer_first_name="", customer_phone=""):
+def _save_processing_order(customer_user_id, request_key, items, now, customer_first_name="", customer_phone="",
+                           delivery=None, delivery_fee=None):
     """Step 2. Returns (order, created)."""
     with transaction.atomic():
         _lock_customer(customer_user_id)
-        existing = _existing(customer_user_id, request_key, items)
+        existing = _existing(customer_user_id, request_key, items, delivery)
         if existing is not None:
             return existing, False
         blocked_until = customer_is_blocked(customer_user_id)
@@ -326,6 +397,9 @@ def _save_processing_order(customer_user_id, request_key, items, now, customer_f
             place=place_from_offer(first),
             customer_first_name=customer_first_name,
             customer_phone=customer_phone,
+            # LP-94: None for pickup, exactly as before.
+            delivery=delivery,
+            delivery_fee=delivery_fee or Decimal("0"),
         )
     return order, True
 
@@ -414,29 +488,45 @@ def _hold_items(order, offers, now):
         return Order.objects.get(pk=order.pk)
 
 
-def place_order(customer_user_id, request_key, lines, now=None, customer_first_name="", customer_phone=""):
+def place_order(customer_user_id, request_key, lines, now=None, customer_first_name="", customer_phone="",
+                fulfilment=None, delivery=None):
     """Place (or continue) one checkout. Returns CheckoutResult; raises
-    CheckoutRefused (nothing reserved) or TryAgain (outcome unknown)."""
+    CheckoutRefused (nothing reserved) or TryAgain (outcome unknown).
+
+    LP-94: with fulfilment DELIVERY and the delivery details, the order is a
+    delivery order; once it is Reserved, its job is sent to Delivery
+    (delivery_jobs), which never decides whether the order is placed."""
+    result = _place_order(customer_user_id, request_key, lines, now, customer_first_name, customer_phone,
+                          fulfilment, delivery)
+    if result.order.is_delivery:
+        send_job_quietly(result.order)
+    return result
+
+
+def _place_order(customer_user_id, request_key, lines, now, customer_first_name, customer_phone,
+                 fulfilment, delivery):
     request_key = (request_key or "").strip()
     try:
         request_key = str(uuid.UUID(request_key))
     except ValueError:
         raise CheckoutRefused("invalid_request", "request_key must be a UUID.", 400) from None
     items = parse_items(lines)
+    delivery = parse_delivery(fulfilment, delivery)
     now = now or timezone.now()
 
     # A retry of a checkout that already finished or is in progress.
-    existing = _existing(customer_user_id, request_key, items)
+    existing = _existing(customer_user_id, request_key, items, delivery)
     if existing is not None and existing.status != Status.PROCESSING:
         return _finished(existing)
 
     if existing is None:
-        _recheck(items, now, customer_user_id)
+        fee = _recheck(items, now, customer_user_id, delivery)
         try:
-            order, created = _save_processing_order(customer_user_id, request_key, items, now, customer_first_name, customer_phone)
+            order, created = _save_processing_order(customer_user_id, request_key, items, now, customer_first_name,
+                                                    customer_phone, delivery, fee)
         except IntegrityError:
             # The same checkout was saved a moment ago by a parallel request.
-            order, created = _existing(customer_user_id, request_key, items), False
+            order, created = _existing(customer_user_id, request_key, items, delivery), False
             if order is None:
                 raise
         if not created and order.status != Status.PROCESSING:

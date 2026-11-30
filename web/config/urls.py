@@ -133,6 +133,8 @@ urlpatterns = [
     path("workspace/branches/", branch_views.branches, name="branches"),
     path("workspace/branches/<int:branch_id>/edit/", branch_views.edit_branch, name="branch-edit"),
     path("workspace/branches/<int:branch_id>/remove/", branch_views.remove_branch, name="branch-remove"),
+    # LP-94: a branch's delivery settings (on/off, fee, areas).
+    path("workspace/branches/<int:branch_id>/delivery/", branch_views.edit_delivery, name="branch-delivery"),
 
     # LP-10 and LP-11: Listing management.
     path(

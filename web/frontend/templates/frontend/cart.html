@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Your cart — LastPlate{% endblock %}
 
@@ -72,6 +73,40 @@
       <form method="post" action="{% url 'cart-checkout' %}">
         {% csrf_token %}
         <input type="hidden" name="request_key" value="{{ request_key }}">
+        {% if delivery %}
+          {# LP-94: only when this branch delivers. Pickup stays the default. #}
+          <fieldset class="field fulfilment-choice" data-fulfilment>
+            <legend>How do you want your food?</legend>
+            <label class="choice"><input type="radio" name="fulfilment" value="PICKUP"{% if not delivery_chosen %} checked{% endif %}>
+              Pickup: pay ${{ total }} in cash at the restaurant</label>
+            <label class="choice"><input type="radio" name="fulfilment" value="DELIVERY"{% if delivery_chosen %} checked{% endif %}>
+              Delivery: ${{ delivery.fee }} fee, pay ${{ delivery.total }} in cash on delivery</label>
+          </fieldset>
+          <div class="delivery-fields" data-delivery-fields>
+            <div class="field">
+              <label for="delivery-address">Delivery address</label>
+              <input id="delivery-address" name="delivery_address" type="text" maxlength="255" autocomplete="street-address"
+                     value="{{ delivery_form.address }}" placeholder="Street, building, floor">
+            </div>
+            <div class="field">
+              <label for="delivery-area">Area</label>
+              <select id="delivery-area" name="delivery_area">
+                {% for area in delivery.areas %}<option value="{{ area }}"{% if delivery_form.area == area %} selected{% endif %}>{{ area }}</option>{% endfor %}
+              </select>
+              <p class="help">This branch delivers only to these areas.</p>
+            </div>
+            <div class="field">
+              <label for="delivery-phone">Phone for the driver</label>
+              <input id="delivery-phone" name="delivery_phone" type="tel" maxlength="32" autocomplete="tel" value="{{ delivery_form.phone }}">
+            </div>
+            <div class="field">
+              <label for="delivery-notes">Notes for the driver (optional)</label>
+              <textarea id="delivery-notes" name="delivery_notes" maxlength="500" rows="2">{{ delivery_form.notes }}</textarea>
+            </div>
+            <p class="cart-total"><span>Delivery fee</span><strong>${{ delivery.fee }}</strong></p>
+            <p class="cart-total"><span>Total with delivery, paid in cash on delivery</span><strong>${{ delivery.total }}</strong></p>
+          </div>
+        {% endif %}
         <div class="field">
           <label for="customer-phone">Contact phone (optional)</label>
           <input id="customer-phone" name="customer_phone" type="tel" maxlength="32" autocomplete="tel">
@@ -80,6 +115,7 @@
         <button class="button button--primary button--block" type="submit">Reserve</button>
       </form>
       <p class="help" style="text-align: center;">We hold the food for you; you pay in cash at pickup.</p>
+      {% if delivery %}<script src="{% static 'js/delivery-choice.js' %}" defer></script>{% endif %}
     {% endif %}
   {% endif %}
 </section>

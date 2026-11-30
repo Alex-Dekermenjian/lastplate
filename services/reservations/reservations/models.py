@@ -79,6 +79,13 @@ class Actor(models.TextChoices):
     SYSTEM = "SYSTEM", "System"
 
 
+class Fulfilment(models.TextChoices):
+    """LP-94: how the customer gets the food. Pickup is what LastPlate always did."""
+
+    PICKUP = "PICKUP", "Pickup"
+    DELIVERY = "DELIVERY", "Delivery"
+
+
 class NoDeleteQuerySet(models.QuerySet):
     def delete(self):
         raise NotDeletable(f"{self.model.__name__} rows are never deleted.")
@@ -136,6 +143,13 @@ class Order(models.Model):
     pickup_address = models.CharField(max_length=255, blank=True, default="")
     shop_phone = models.CharField(max_length=150, blank=True, default="")
 
+    # LP-94: pickup (as always) or delivery. For delivery, the fee agreed at
+    # checkout (from Marketplace, never from the browser) is a snapshot that
+    # never changes, and total_cash already includes it, once.
+    fulfilment = models.CharField(max_length=10, choices=Fulfilment.choices, default=Fulfilment.PICKUP,
+                                  db_default=Fulfilment.PICKUP)
+    delivery_fee = models.DecimalField(max_digits=8, decimal_places=2, default=0, db_default=0)
+
     objects = OrderQuerySet.as_manager()
 
     class Meta:
@@ -165,6 +179,13 @@ class Order(models.Model):
                 | (~Q(status="COLLECTED") & Q(collected_at__isnull=True)),
                 name="order_collected_at_matches_status",
             ),
+            # LP-94: pickup orders never carry a delivery fee.
+            models.CheckConstraint(condition=Q(fulfilment__in=["PICKUP", "DELIVERY"]),
+                                   name="order_valid_fulfilment"),
+            models.CheckConstraint(
+                condition=Q(delivery_fee__gte=0) & (Q(fulfilment="DELIVERY") | Q(delivery_fee=0)),
+                name="order_delivery_fee_only_for_delivery",
+            ),
         ]
         indexes = [models.Index(fields=["branch_id", "status"], name="order_branch_status")]
 
@@ -191,6 +212,51 @@ class Order(models.Model):
     def status_label(self):
         """The wording customers and shops see, or None if never shown."""
         return VISIBLE_STATUSES.get(self.status)
+
+    @property
+    def is_delivery(self):
+        return self.fulfilment == Fulfilment.DELIVERY
+
+    @property
+    def items_total(self):
+        """LP-94: what the food costs, without the delivery fee."""
+        return self.total_cash - self.delivery_fee
+
+
+class DeliveryRequest(models.Model):
+    """LP-94: where a delivery order goes, as the customer entered it, and
+    whether the Delivery service has the job yet.
+
+    Saved with the order, before any call to Delivery, so the job can be sent
+    again by the timer if Delivery was down (plan section 6, the same pattern
+    as Marketplace's stock). The job itself (its status, courier and times)
+    belongs to the Delivery service; this row only remembers what to send and
+    whether Delivery acknowledged it. Never deleted.
+    """
+
+    order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name="delivery")
+    address = models.CharField(max_length=255)
+    area = models.CharField(max_length=100)
+    phone = models.CharField(max_length=32)
+    notes = models.CharField(max_length=500, blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    # Set when Delivery confirmed it has the job (201 or 200).
+    job_created_at = models.DateTimeField(null=True, blank=True)
+    # How many times the job was sent without an answer, and the last time.
+    attempts = models.PositiveIntegerField(default=0)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    # The order was cancelled: Delivery must cancel the job too. Set in the
+    # same transaction as the cancellation; job_cancelled_at once Delivery agreed.
+    cancel_requested_at = models.DateTimeField(null=True, blank=True)
+    job_cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    objects = NoDeleteQuerySet.as_manager()
+
+    def __str__(self):
+        return f"Delivery to {self.area} for {self.order}"
+
+    def delete(self, *args, **kwargs):
+        raise NotDeletable("Delivery requests are never deleted.")
 
 
 class OrderLine(models.Model):

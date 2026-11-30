@@ -77,6 +77,8 @@ def remind_orders_close_to_deadline(now=None, limit=50):
     try:
         due = (Order.objects.filter(status=Status.CONFIRMED, pick_up_by__gt=now,
                                     pick_up_by__lte=now + timedelta(minutes=REMINDER_MINUTES))
+               # LP-94: delivery orders are not picked up, so no pickup reminder.
+               .exclude(fulfilment="DELIVERY")
                .exclude(notifications__kind=NotificationKind.TEN_MINUTES_LEFT)
                .order_by("id")[:limit])
         created = 0

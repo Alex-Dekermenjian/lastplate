@@ -36,6 +36,16 @@
           </form>
         </details>
 
+        {# LP-94: delivery for this branch, in its own form. #}
+        <details class="branch-card__edit branch-card__delivery"{% if branch.delivery_open %} open{% endif %}>
+          <summary>Delivery: {{ branch.delivery_summary }}</summary>
+          <form method="post" action="{% url 'branch-delivery' branch.id %}" novalidate>
+            {% csrf_token %}
+            {% include "frontend/_form.html" with form=branch.delivery_form %}
+            <button class="button button--primary button--block" type="submit">Save delivery</button>
+          </form>
+        </details>
+
         {% if branch.blocked %}
           <p class="help">Can't be removed: {{ branch.blocked }}</p>
         {% else %}

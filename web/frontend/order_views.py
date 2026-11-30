@@ -100,6 +100,20 @@ def order_for_display(order, place=None):
         if order.get("status") == "CANCELLED" and order.get("cancelled_by") == "Restaurant" else "",
         "shop_id": order.get("shop_id"),
         "place": place or {},
+        # LP-94: delivery orders show where to and the fee (already in the total).
+        **delivery_for_display(order),
+    }
+
+
+def delivery_for_display(order):
+    delivery = order.get("delivery") if isinstance(order.get("delivery"), dict) else None
+    is_delivery = order.get("fulfilment") == "DELIVERY" and delivery is not None
+    return {
+        "is_delivery": is_delivery,
+        "delivery_fee": _money(order.get("delivery_fee")) if is_delivery else Decimal("0.00"),
+        "items_total": _money(order.get("items_total")) if is_delivery else _money(order.get("total_cash")),
+        "delivery": {key: delivery.get(key) or "" for key in ("address", "area", "phone", "notes")}
+        if is_delivery else {},
     }
 
 

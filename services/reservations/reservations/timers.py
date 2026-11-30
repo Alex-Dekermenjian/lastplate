@@ -44,7 +44,8 @@ from . import events
 from . import marketplace_client as market
 from .checkout import item_ref
 from .collection import UNDO_WINDOW, claim_consumption
-from .models import Actor, Order, Status, SyncState
+from . import delivery_jobs
+from .models import Actor, Fulfilment, Order, Status, SyncState
 from .notifications import remind_orders_close_to_deadline
 from .orders import InvalidStatusChange, change_status
 
@@ -93,7 +94,10 @@ def expire_due_orders(now=None, limit=BATCH):
     """Reserved orders past their pick_up_by become Expired; their food is
     released. Returns the orders this call expired."""
     now = now or timezone.now()
-    due = Order.objects.filter(status=Status.CONFIRMED, pick_up_by__lte=now)
+    # LP-94: a delivery order is not picked up by the customer, so it never
+    # expires for missing a pickup time (and never becomes a strike).
+    due = Order.objects.filter(status=Status.CONFIRMED, pick_up_by__lte=now).exclude(
+        fulfilment=Fulfilment.DELIVERY)
     expired = [order for order in (
         _move(pk, Status.EXPIRED, Status.CONFIRMED, "Not picked up by the pick-up time", now)
         for pk in _ids(due, limit)) if order is not None]
@@ -171,7 +175,9 @@ def run_timers(now=None):
              ("stuck_resolved", lambda: len(resolve_stuck_orders(now))),
              ("releases_retried", retry_pending_releases),
              # LP-90: events that could not be sent when the order changed.
-             ("events_published", events.publish_pending))
+             ("events_published", events.publish_pending),
+             # LP-94: delivery jobs (and their cancellations) Delivery has not confirmed yet.
+             ("delivery_jobs_synced", delivery_jobs.sync_pending))
     counts = {}
     for name, step in steps:
         try:

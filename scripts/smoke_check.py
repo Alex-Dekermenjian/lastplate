@@ -28,8 +28,11 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / "compose.env"
-PORTS = {"accounts": 8001, "marketplace": 8002, "reservations": 8003, "web": 8000}
-DOMAIN_SERVICES = ("accounts", "marketplace", "reservations")
+PORTS = {"accounts": 8001, "marketplace": 8002, "reservations": 8003, "web": 8000, "delivery": 8004}
+# LP-94: Delivery is a domain service with its own database too.
+DOMAIN_SERVICES = ("accounts", "marketplace", "reservations", "delivery")
+# The services the web status page checks over their health APIs.
+WEB_CHECKS = ("accounts", "marketplace", "reservations")
 
 failures = []
 
@@ -122,10 +125,11 @@ def main():
     print("== All services together")
     compose("up", "-d", "--wait")
     databases = [check_service(name) for name in apps]
-    expect(len(set(databases)) == len(apps), f"four distinct databases: {databases}")
+    expect(len(set(databases)) == len(apps), f"{len(apps)} distinct databases: {databases}")
     with urlopen("http://127.0.0.1:8000/", timeout=10) as response:
         page = response.read().decode()
-    expect(page.count("<td>ready</td>") == 3, "web: status page reports 3 services ready")
+    expect(page.count("<td>ready</td>") == len(WEB_CHECKS),
+           f"web: status page reports {len(WEB_CHECKS)} services ready")
 
     print("== Database isolation")
     passwords = read_passwords()

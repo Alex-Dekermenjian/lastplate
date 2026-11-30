@@ -10,6 +10,7 @@ from . import services
 from .account_views import authenticated_call, operator_required
 from .apply_views import approved_shop_required
 from .area_field import AreaField, area_choices
+from .lebanon_places import grouped_choices
 from .services import ServiceUnavailable
 
 MAX_BRANCHES = 3
@@ -50,6 +51,53 @@ class BranchForm(forms.Form):
         return data
 
 
+class DeliveryForm(forms.Form):
+    """LP-94: whether a branch delivers, its fee and the areas it delivers to
+    (from the website's Lebanon list). Marketplace checks it again."""
+
+    delivery_enabled = forms.BooleanField(label="This branch delivers", required=False)
+    delivery_fee = forms.DecimalField(
+        label="Delivery fee (USD)", min_value=0, max_value=100, decimal_places=2, required=False,
+        help_text="Paid in cash on delivery, with the food. It can be 0.",
+    )
+    delivery_areas = forms.MultipleChoiceField(
+        label="Areas you deliver to", required=False,
+        widget=forms.SelectMultiple(attrs={"size": 8}),
+        help_text="Hold Ctrl (Cmd on a Mac) to pick several.",
+    )
+
+    def __init__(self, *args, current_areas=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        choices = list(grouped_choices())
+        known = {value for _, group in choices for value, _ in group}
+        older = [(area, area) for area in current_areas or () if area not in known]
+        self.fields["delivery_areas"].choices = ([("Your current areas", older)] if older else []) + choices
+
+    def clean(self):
+        data = super().clean()
+        if data.get("delivery_enabled"):
+            if data.get("delivery_fee") is None:
+                self.add_error("delivery_fee", "Set a delivery fee (it can be 0) to turn delivery on.")
+            if not data.get("delivery_areas"):
+                self.add_error("delivery_areas", "Choose at least one area you deliver to.")
+        return data
+
+    def payload(self):
+        data = self.cleaned_data
+        fee = data.get("delivery_fee")
+        return {"delivery_enabled": bool(data.get("delivery_enabled")),
+                "delivery_fee": f"{fee:.2f}" if fee is not None else None,
+                "delivery_areas": list(data.get("delivery_areas") or [])}
+
+
+def delivery_summary(branch):
+    """ "Delivers to Hamra, Verdun · $2.00 fee", or "Pickup only"."""
+    if not branch.get("delivery_enabled"):
+        return "Pickup only"
+    areas = ", ".join(branch.get("delivery_areas") or [])
+    return f"Delivers to {areas} · ${branch.get('delivery_fee')} fee"
+
+
 def short_time(value):
     """ "22:00:00" -> "22:00"; nothing -> "". """
     return str(value)[:5] if value else ""
@@ -74,11 +122,22 @@ def load_branches(request):
     return data if status == 200 and isinstance(data, list) else None
 
 
-def page(request, branches, add_form=None, edit_forms=None, status=200):
+def page(request, branches, add_form=None, edit_forms=None, status=200, delivery_forms=None):
     edit_forms = edit_forms or {}
+    delivery_forms = delivery_forms or {}
     rows = [
         {
             **branch,
+            # LP-94: the branch's delivery settings.
+            "delivery_form": delivery_forms.get(branch["id"]) or DeliveryForm(
+                prefix=f"delivery-{branch['id']}",
+                initial={"delivery_enabled": bool(branch.get("delivery_enabled")),
+                         "delivery_fee": branch.get("delivery_fee"),
+                         "delivery_areas": branch.get("delivery_areas") or []},
+                current_areas=branch.get("delivery_areas") or [],
+            ),
+            "delivery_open": branch["id"] in delivery_forms,
+            "delivery_summary": delivery_summary(branch),
             "form": edit_forms.get(branch["id"]) or BranchForm(
                 prefix=f"branch-{branch['id']}",
                 initial={
@@ -167,6 +226,36 @@ def edit_branch(request, branch_id):
         show_marketplace_errors(form, body)
         return page(request, current, edit_forms={branch_id: form}, status=400)
     messages.success(request, "Branch saved. Draft offers there use the new address; live offers keep theirs.")
+    return redirect("branches")
+
+
+@operator_required
+@require_POST
+@approved_shop_required
+def edit_delivery(request, branch_id):
+    """LP-94: turn delivery on or off for one branch, with its fee and areas."""
+    current = load_branches(request)
+    if current is None:
+        messages.error(request, UNAVAILABLE)
+        return redirect("workspace")
+    branch = next((item for item in current if item.get("id") == branch_id), None)
+    if branch is None:
+        messages.error(request, "That branch wasn't found.")
+        return redirect("branches")
+
+    form = DeliveryForm(request.POST, prefix=f"delivery-{branch_id}", current_areas=branch.get("delivery_areas") or [])
+    if not form.is_valid():
+        return page(request, current, delivery_forms={branch_id: form}, status=400)
+    try:
+        status, body = authenticated_call(request, services.update_branch, branch_id, form.payload())
+    except ServiceUnavailable:
+        form.add_error(None, UNAVAILABLE)
+        return page(request, current, delivery_forms={branch_id: form}, status=503)
+    if status != 200:
+        show_marketplace_errors(form, body)
+        return page(request, current, delivery_forms={branch_id: form}, status=400)
+    messages.success(request, "Delivery is on for this branch." if form.cleaned_data["delivery_enabled"]
+                     else "This branch is pickup only.")
     return redirect("branches")
 
 

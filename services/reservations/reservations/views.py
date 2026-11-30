@@ -30,13 +30,32 @@ from .authentication import IsCustomer
 from .cancellation import CancelRefused, cancel_by_customer
 from .checkout import CheckoutRefused, TryAgain, place_order
 from .impact import community_this_month, customer_impact
-from .models import Order, Status
+from .models import DeliveryRequest, Order, Status
 from .blocks import active_block
 from .strikes import strike_status
 from .timers import expire_due_orders_quietly
 
 # LP-78: how many orders "My orders" shows.
 MAX_LISTED = 50
+
+
+def delivery_data(order):
+    """LP-94: where a delivery order goes, or None for pickup. The address,
+    phone and notes are shown only while the order is open (Reserved), as
+    for the customer's phone; the area always."""
+    if not order.is_delivery:
+        return None
+    try:
+        request = order.delivery
+    except DeliveryRequest.DoesNotExist:
+        return None
+    open_ = order.status == Status.CONFIRMED
+    return {
+        "area": request.area,
+        "address": request.address if open_ else "",
+        "phone": request.phone if open_ else "",
+        "notes": request.notes if open_ else "",
+    }
 
 
 def order_data(order):
@@ -61,6 +80,11 @@ def order_data(order):
         "branch_name": order.branch_name,
         "pickup_address": order.pickup_address,
         "shop_phone": order.shop_phone,
+        # LP-94: pickup or delivery; total_cash already includes the fee.
+        "fulfilment": order.fulfilment,
+        "delivery_fee": str(order.delivery_fee),
+        "items_total": str(order.items_total),
+        "delivery": delivery_data(order),
         "lines": [
             {
                 "listing_id": line.listing_id,
@@ -86,7 +110,8 @@ def reservations(request):
     # LP-25: late orders expire before they are read or counted.
     expire_due_orders_quietly()
     if request.method == "GET":
-        orders = customer_orders(request).prefetch_related("lines").order_by("-created_at", "-id")[:MAX_LISTED]
+        orders = customer_orders(request).select_related("delivery").prefetch_related("lines").order_by(
+            "-created_at", "-id")[:MAX_LISTED]
         # LP-80: the customer's strikes, for the warning banner. LP-60: and
         # whether the admin blocked ordering (until when; the reason stays internal).
         admin = active_block(request.user.id)
@@ -102,7 +127,9 @@ def reservations(request):
         if not isinstance(phone, str) or len(phone) > 32 or any(c not in "+0123456789 ()-" for c in phone):
             return Response({"code": "invalid_request", "detail": "Enter a valid phone number (up to 32 characters)."}, status=400)
         result = place_order(request.user.id, data.get("request_key"), data.get("lines"),
-                             customer_first_name=first, customer_phone=phone.strip())
+                             customer_first_name=first, customer_phone=phone.strip(),
+                             # LP-94: absent means pickup, as always.
+                             fulfilment=data.get("fulfilment"), delivery=data.get("delivery"))
     except CheckoutRefused as refused:
         body = {"code": refused.code, "detail": refused.detail}
         if refused.problems:

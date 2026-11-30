@@ -29,13 +29,22 @@
       <p class="notice notice--error order-page__reason">The restaurant cancelled this order: {{ order.shop_cancel_reason }}</p>
     {% endif %}
 
+    {% if order.is_delivery %}
+    {# LP-94: a delivery order: the code is for the driver, and there is no pickup time. #}
+    <div class="order-code{% if not order.active %} order-code--done{% endif %}">
+      <span class="order-code__label">Order code</span>
+      <strong class="order-code__value" aria-label="Order code {{ order.pickup_code }}">{{ order.pickup_code }}</strong>
+      {% if order.active %}<span class="order-code__hint">The driver may ask for this code</span>{% endif %}
+    </div>
+    {% else %}
     <div class="order-code{% if not order.active %} order-code--done{% endif %}">
       <span class="order-code__label">Pickup code</span>
       <strong class="order-code__value" aria-label="Pickup code {{ order.pickup_code }}">{{ order.pickup_code }}</strong>
       {% if order.active %}<span class="order-code__hint">Show this code at the counter</span>{% endif %}
     </div>
+    {% endif %}
 
-    {% if order.active %}
+    {% if order.active and not order.is_delivery %}
       <p class="order-deadline">
         Pick up by <strong>{{ order.pick_up_by_time }}</strong>
         <span class="muted">({{ order.pick_up_by_day }})</span>
@@ -51,9 +60,25 @@
         <li><span>{{ item.quantity }} × {{ item.title }}</span> <span class="muted">${{ item.unit_price }} each</span> <span class="order-items__total">${{ item.line_total }}</span></li>
       {% endfor %}
     </ul>
+    {% if order.is_delivery %}<p class="cart-total"><span>Delivery fee</span><strong>${{ order.delivery_fee }}</strong></p>{% endif %}
     <p class="cart-total"><span>Total</span><strong>${{ order.total }}</strong></p>
-    {% if order.active %}<p class="order-pay">Pay ${{ order.total }} in cash at pickup.</p>{% endif %}
+    {% if order.active %}{% if order.is_delivery %}<p class="order-pay">Pay ${{ order.total }} in cash on delivery.</p>{% else %}<p class="order-pay">Pay ${{ order.total }} in cash at pickup.</p>{% endif %}{% endif %}
 
+    {% if order.is_delivery %}
+    <h2>Delivery</h2>
+    <dl class="details">
+      <dt>From</dt>
+      <dd>{{ order.place.name|default:"Restaurant" }}{% if order.place.branch %} · {{ order.place.branch }}{% endif %}</dd>
+      <dt>Deliver to</dt>
+      <dd>{% if order.delivery.address %}{{ order.delivery.address }}, {% endif %}{{ order.delivery.area }}</dd>
+      {% if order.delivery.phone %}<dt>Your phone</dt><dd>{{ order.delivery.phone }}</dd>{% endif %}
+      {% if order.delivery.notes %}<dt>Notes</dt><dd>{{ order.delivery.notes }}</dd>{% endif %}
+      {% if order.place.phone %}
+        <dt>Restaurant phone</dt>
+        <dd><a href="tel:{{ order.place.phone|cut:' ' }}">{{ order.place.phone }}</a></dd>
+      {% endif %}
+    </dl>
+    {% else %}
     <h2>Where</h2>
     <dl class="details">
       <dt>Restaurant</dt>
@@ -69,6 +94,7 @@
       <dt>Pickup time</dt>
       <dd>{{ order.pickup_window }} <span class="muted">(Lebanon time)</span></dd>
     </dl>
+    {% endif %}
 
     {% if order.active %}
       {# LP-27: cancel until pick-up-by; after that, call the restaurant. Reservations re-checks both. #}

@@ -629,13 +629,15 @@ def remove_branch(access, branch_id):
 
 # LP-19: checkout. The answer can take several Marketplace calls (one per
 # item), so it gets a longer timeout than other calls.
-@sensitive_variables("access")
-def create_reservation(access, request_key, lines, customer_phone=""):
-    return _call(
-        "reservations", "POST", "/api/reservations",
-        {"request_key": request_key, "lines": lines, **({"customer_phone": customer_phone} if customer_phone else {})},
-        token=access, timeout=settings.CHECKOUT_TIMEOUT_SECONDS,
-    )
+@sensitive_variables("access", "delivery")
+def create_reservation(access, request_key, lines, customer_phone="", delivery=None):
+    """LP-94: with `delivery` ({address, area, phone, notes}) the order is
+    delivered; without it the request is exactly the pickup one as before."""
+    body = {"request_key": request_key, "lines": lines, **({"customer_phone": customer_phone} if customer_phone else {})}
+    if delivery is not None:
+        body.update(fulfilment="DELIVERY", delivery=delivery)
+    return _call("reservations", "POST", "/api/reservations", body,
+                 token=access, timeout=settings.CHECKOUT_TIMEOUT_SECONDS)
 
 
 # LP-78: the customer's own orders (Reservations answers only for this token's customer).

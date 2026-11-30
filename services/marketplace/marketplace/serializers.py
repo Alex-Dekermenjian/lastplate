@@ -327,6 +327,13 @@ class BranchInputSerializer(RejectUnknownFieldsMixin, serializers.Serializer):
     area = serializers.CharField(min_length=2, max_length=100)
     # LP-29: when the branch closes, Lebanon time ("22:00"). Optional; null clears it.
     closing_time = serializers.TimeField(required=False, allow_null=True)
+    # LP-94: delivery on/off, its fee (null clears it) and the places it
+    # delivers to. All optional; a branch that delivers needs a fee and an area.
+    delivery_enabled = serializers.BooleanField(required=False)
+    delivery_fee = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=0, max_value=100,
+                                            required=False, allow_null=True)
+    delivery_areas = serializers.ListField(
+        child=serializers.CharField(min_length=2, max_length=100), required=False, max_length=80)
 
 
 class BranchSerializer(serializers.ModelSerializer):
@@ -343,7 +350,9 @@ class BranchSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Branch
-        fields = ["id", "name", "address", "area", "position", "closing_time", "draft_offers", "live_offers"]
+        fields = ["id", "name", "address", "area", "position", "closing_time", "draft_offers", "live_offers",
+                  # LP-94
+                  "delivery_enabled", "delivery_fee", "delivery_areas"]
         read_only_fields = fields
 
 
@@ -360,6 +369,19 @@ def branch_payload(listing):
     if branch is None:
         return None
     return {"id": branch.id, "name": branch.name, "address": branch.address, "area": branch.area}
+
+
+def delivery_payload(branch):
+    """LP-94: whether the offer's branch delivers, for how much and where.
+    Checkout (Reservations) takes the fee and the areas from here, never
+    from the browser."""
+    enabled = bool(branch is not None and branch.delivery_enabled and branch.delivery_fee is not None
+                   and branch.delivery_areas)
+    return {
+        "enabled": enabled,
+        "fee": str(branch.delivery_fee) if enabled else None,
+        "areas": list(branch.delivery_areas or []) if enabled else [],
+    }
 
 
 # LP-11: How optional listing details are shown. Missing ingredient or
@@ -760,6 +782,12 @@ class PublicListingSerializer(ListingDisplayMixin, serializers.ModelSerializer):
     def get_branch(self, obj):
         return branch_payload(obj)
 
+    # LP-94: whether this offer's branch delivers, its fee and its areas.
+    delivery = serializers.SerializerMethodField()
+
+    def get_delivery(self, obj):
+        return delivery_payload(getattr(obj, "branch", None))
+
     class Meta:
         model = Listing
         fields = [
@@ -784,6 +812,8 @@ class PublicListingSerializer(ListingDisplayMixin, serializers.ModelSerializer):
             "pickup_end",
             "shop",
             "branch",
+            # LP-94
+            "delivery",
         ]
         read_only_fields = fields
 

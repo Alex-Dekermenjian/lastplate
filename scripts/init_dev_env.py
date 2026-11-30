@@ -24,6 +24,8 @@ SERVICES = {
     "marketplace": ROOT / "services" / "marketplace",
     "reservations": ROOT / "services" / "reservations",
     "web": ROOT / "web",
+    # LP-94
+    "delivery": ROOT / "services" / "delivery",
 }
 POSTGRES_HOST_PORT = "55432"
 KEY_DIR = ROOT / ".keys"
@@ -34,12 +36,17 @@ PUBLIC_KEY = KEY_DIR / "jwt-public.pem"
 # (docs/microservices-plan.md §4). One key per caller/callee pair.
 SERVICE_KEY_SETTINGS = {
     "RESERVATIONS_TO_MARKETPLACE_KEY": lambda: secrets.token_urlsafe(32),
+    # LP-94: the key Reservations sends to Delivery's internal job API.
+    "RESERVATIONS_TO_DELIVERY_KEY": lambda: secrets.token_urlsafe(32),
 }
 # Which service .env gets which compose.env value, under which name.
 SERVICE_ENV_KEYS = {
     "marketplace": {"RESERVATIONS_SERVICE_KEY": "RESERVATIONS_TO_MARKETPLACE_KEY"},
     # LP-19: Reservations sends the same key when it calls Marketplace.
-    "reservations": {"MARKETPLACE_SERVICE_KEY": "RESERVATIONS_TO_MARKETPLACE_KEY"},
+    "reservations": {"MARKETPLACE_SERVICE_KEY": "RESERVATIONS_TO_MARKETPLACE_KEY",
+                     # LP-94: and this one when it calls Delivery.
+                     "DELIVERY_SERVICE_KEY": "RESERVATIONS_TO_DELIVERY_KEY"},
+    "delivery": {"RESERVATIONS_SERVICE_KEY": "RESERVATIONS_TO_DELIVERY_KEY"},
 }
 
 
@@ -78,8 +85,14 @@ def append_missing(path, values):
 def compose_values():
     if COMPOSE_ENV.exists():
         print("kept existing compose.env")
+        # A service added later (LP-94 Delivery) also needs its own database
+        # password and Django key; existing values are never changed.
+        later = {}
+        for name in SERVICES:
+            later[f"{name.upper()}_DB_PASSWORD"] = secrets.token_urlsafe(24)
+            later[f"{name.upper()}_SECRET_KEY"] = secrets.token_urlsafe(50)
         return append_missing(
-            COMPOSE_ENV, {key: make() for key, make in SERVICE_KEY_SETTINGS.items()}
+            COMPOSE_ENV, {**later, **{key: make() for key, make in SERVICE_KEY_SETTINGS.items()}}
         )
 
     values = {
@@ -129,6 +142,8 @@ def write_service_env(name, folder, values):
             "MARKETPLACE_SERVICE_URL=http://127.0.0.1:8002",
             "RESERVATIONS_SERVICE_URL=http://127.0.0.1:8003",
         ]
+    if name == "reservations":
+        lines.append("DELIVERY_SERVICE_URL=http://127.0.0.1:8004")
     write_new(path, lines)
 
 

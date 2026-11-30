@@ -62,7 +62,7 @@ def shop_reservations(request):
         orders = orders.filter(Q(pickup_code__icontains=query) | Q(customer_first_name__icontains=query))
     rows = []
     if request.query_params.get("count_only") != "1":
-        for order in orders.prefetch_related("lines").order_by("pick_up_by", "id"):
+        for order in orders.select_related("delivery").prefetch_related("lines").order_by("pick_up_by", "id"):
             rows.append(shop_order_data(order))
     body = {"orders": rows, "branches": branches, "count": count}
     if request.query_params.get("include_summary") == "1":

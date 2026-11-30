@@ -7,8 +7,8 @@
     </span>
     <span class="order-row__items">{{ order.items_summary }}</span>
     <span class="order-row__bottom muted">
-      <span>{{ order.date }} · ${{ order.total }}</span>
-      {% if order.active %}
+      <span>{{ order.date }} · ${{ order.total }}{% if order.is_delivery %} incl. ${{ order.delivery_fee }} delivery{% endif %}</span>
+      {% if order.active and not order.is_delivery %}
         <span class="countdown{% if order.time_passed %} countdown--passed{% endif %}"
               {% if not order.time_passed %}data-deadline="{{ order.deadline_iso }}"{% endif %}>{{ order.countdown }}</span>
       {% endif %}

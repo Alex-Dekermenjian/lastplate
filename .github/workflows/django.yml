@@ -30,6 +30,10 @@ jobs:
           - service: web
             path: web
             static: true
+          # LP-94
+          - service: delivery
+            path: services/delivery
+            static: true
     # Each job gets its own PostgreSQL with only this service's database.
     services:
       postgres:
@@ -80,7 +84,7 @@ jobs:
       - name: Install this service's pinned dependencies only
         run: python -m pip install -r requirements.txt
       - name: Create disposable JWT keys
-        if: matrix.service == 'accounts' || matrix.service == 'marketplace' || matrix.service == 'reservations'
+        if: matrix.service != 'web'
         run: python ../../scripts/init_dev_env.py --keys-only
       - name: Check dependency compatibility
         run: python -m pip check
@@ -159,6 +163,8 @@ jobs:
             context: services/reservations
           - image: web
             context: web
+          - image: delivery
+            context: services/delivery
     steps:
       - name: Check out source
         uses: actions/checkout@v7
