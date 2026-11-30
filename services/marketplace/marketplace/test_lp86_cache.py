@@ -211,7 +211,10 @@ class InvalidationTests(CacheTestCase):
             reverse("listing_sold_out", args=[self.listing.pk]), {}, format="json"))
         self.assertEqual(response.status_code, 201, response.content)
         self.assert_invalidated()
-        self.assertNotIn("Croissant Box", self.titles(self.browse()))
+        # LP-69: a sold-out offer stays in the list (shown last, "Sold out") until its
+        # pickup window ends, so the fresh list has it with no units left.
+        item = next(item for item in self.browse().json() if item["title"] == "Croissant Box")
+        self.assertEqual(item["free_quantity"], 0)
 
     def test_stock_adjustment_from_the_owner_api_deletes_the_keys(self):
         self.warm()

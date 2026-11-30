@@ -212,7 +212,8 @@ class CleanHomePageTests(CartTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Service status")
-        self.assertContains(response, "unreachable", count=3)
+        # One row per configured service (more get added over time).
+        self.assertContains(response, "unreachable", count=len(settings.SERVICE_URLS))
 
 
 class AutoRefreshTests(PageTestCase):
