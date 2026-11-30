@@ -86,6 +86,24 @@ class Fulfilment(models.TextChoices):
     DELIVERY = "DELIVERY", "Delivery"
 
 
+class DeliveryStep(models.TextChoices):
+    """LP-95: where a delivery order is. The Delivery service owns the job and
+    its step times; this is Reservations' copy of the step, changed only by
+    reservations.delivery_steps under the order's lock, together with the
+    notification and the event of that step."""
+
+    REQUESTED = "REQUESTED", "Waiting for the restaurant"
+    ACCEPTED = "ACCEPTED", "Accepted"
+    PREPARING = "PREPARING", "Preparing"
+    OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY", "Out for delivery"
+    DELIVERED = "DELIVERED", "Delivered"
+
+
+# LP-95: the order of the steps; they only ever move forward, one at a time.
+DELIVERY_STEPS = [DeliveryStep.REQUESTED, DeliveryStep.ACCEPTED, DeliveryStep.PREPARING,
+                  DeliveryStep.OUT_FOR_DELIVERY, DeliveryStep.DELIVERED]
+
+
 class NoDeleteQuerySet(models.QuerySet):
     def delete(self):
         raise NotDeletable(f"{self.model.__name__} rows are never deleted.")
@@ -149,6 +167,9 @@ class Order(models.Model):
     fulfilment = models.CharField(max_length=10, choices=Fulfilment.choices, default=Fulfilment.PICKUP,
                                   db_default=Fulfilment.PICKUP)
     delivery_fee = models.DecimalField(max_digits=8, decimal_places=2, default=0, db_default=0)
+    # LP-95: the delivery's current step (blank for pickup orders).
+    delivery_step = models.CharField(max_length=20, choices=DeliveryStep.choices, blank=True, default="",
+                                     db_default="")
 
     objects = OrderQuerySet.as_manager()
 
@@ -400,6 +421,11 @@ class NotificationKind(models.TextChoices):
     TEN_MINUTES_LEFT = "TEN_MINUTES_LEFT", "10 minutes left"
     SHOP_CANCELLED = "SHOP_CANCELLED", "Cancelled by the restaurant"
     EXPIRED = "EXPIRED", "Expired"
+    # LP-95: one per delivery step.
+    DELIVERY_ACCEPTED = "DELIVERY_ACCEPTED", "Delivery accepted"
+    DELIVERY_PREPARING = "DELIVERY_PREPARING", "Delivery being prepared"
+    DELIVERY_ON_THE_WAY = "DELIVERY_ON_THE_WAY", "Delivery on the way"
+    DELIVERY_DELIVERED = "DELIVERY_DELIVERED", "Delivered"
 
 
 class Notification(models.Model):

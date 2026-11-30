@@ -16,6 +16,7 @@ service's database.
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -105,16 +106,72 @@ def order_for_display(order, place=None):
     }
 
 
+# LP-95: the delivery steps, in order, and when the customer may still cancel.
+DELIVERY_STEPS = [("REQUESTED", "Waiting for the restaurant"), ("ACCEPTED", "Accepted"), ("PREPARING", "Preparing"),
+                  ("OUT_FOR_DELIVERY", "Out for delivery"), ("DELIVERED", "Delivered")]
+CUSTOMER_MAY_CANCEL = ("REQUESTED", "ACCEPTED")
+
+
 def delivery_for_display(order):
     delivery = order.get("delivery") if isinstance(order.get("delivery"), dict) else None
     is_delivery = order.get("fulfilment") == "DELIVERY" and delivery is not None
+    step = (order.get("delivery_step") or "REQUESTED") if is_delivery else ""
     return {
         "is_delivery": is_delivery,
+        # LP-95: where the delivery is, and whether the customer may still cancel.
+        "delivery_step": step,
+        "delivery_step_label": dict(DELIVERY_STEPS).get(step, ""),
+        "delivery_can_cancel": is_delivery and order.get("status") == ACTIVE and step in CUSTOMER_MAY_CANCEL,
         "delivery_fee": _money(order.get("delivery_fee")) if is_delivery else Decimal("0.00"),
         "items_total": _money(order.get("items_total")) if is_delivery else _money(order.get("total_cash")),
         "delivery": {key: delivery.get(key) or "" for key in ("address", "area", "phone", "notes")}
         if is_delivery else {},
     }
+
+
+def _clock_time(value):
+    moment = lebanon_time(value)
+    return f"{moment:%H:%M}" if moment else ""
+
+
+def tracking_for_display(order, tracking=None):
+    """LP-95: the delivery timeline. The order (status, step) comes from
+    Reservations; the time of each step, the courier and the estimated
+    arrival from the Delivery service when it answered (without it, the
+    steps still show, without times)."""
+    tracking = tracking if isinstance(tracking, dict) else {}
+    times = {item.get("step"): item.get("at") for item in tracking.get("steps") or [] if isinstance(item, dict)}
+    keys = [key for key, _ in DELIVERY_STEPS]
+    step = order.get("delivery_step") or "REQUESTED"
+    current = keys.index(step) if step in keys else 0
+    cancelled = order.get("status") == "CANCELLED"
+    on_the_way = step in ("OUT_FOR_DELIVERY", "DELIVERED")
+    open_ = order.get("status") == ACTIVE
+    status_label = order.get("status_label") or ""
+    if status_label == "Cancelled" and order.get("cancelled_by"):
+        status_label = f"Cancelled by {order['cancelled_by'].lower()}"
+    return {
+        "status": order.get("status") or "",
+        "status_label": status_label,
+        "step": step,
+        "steps": [{"step": key, "label": label, "time": _clock_time(times.get(key)),
+                   "done": not cancelled and index <= current, "current": not cancelled and index == current}
+                  for index, (key, label) in enumerate(DELIVERY_STEPS)],
+        "courier_name": (tracking.get("courier_name") or "") if on_the_way else "",
+        "courier_phone": (tracking.get("courier_phone") or "") if on_the_way else "",
+        "eta": _clock_time(tracking.get("estimated_arrival")) if open_ else "",
+        "finished": not open_,
+        "can_cancel": open_ and step in CUSTOMER_MAY_CANCEL,
+    }
+
+
+def _tracking_of(request, reservation_ref):
+    """The Delivery service's tracking for the customer's order, or None."""
+    try:
+        status, data = authenticated_call(request, services.delivery_tracking, reservation_ref)
+    except ServiceUnavailable:
+        return None
+    return data if status == 200 and isinstance(data, dict) else None
 
 
 def _saved_place(order):
@@ -206,7 +263,26 @@ def order_detail(request, reservation_ref):
     if status != 200 or not isinstance(data, dict):
         return _unavailable(request, template)
 
-    return render(request, template, {"order": order_for_display(data, _place(data, {}))})
+    order = order_for_display(data, _place(data, {}))
+    if order["is_delivery"]:
+        # LP-95: the timeline; the page then refreshes it on its own.
+        order["tracking"] = tracking_for_display(data, _tracking_of(request, reservation_ref))
+    return render(request, template, {"order": order})
+
+
+@customer_required
+def order_tracking(request, reservation_ref):
+    """LP-95: the delivery timeline as JSON, for the order page to refresh
+    itself every few seconds without reloading."""
+    try:
+        status, data = authenticated_call(request, services.get_order, reservation_ref)
+    except ServiceUnavailable:
+        return JsonResponse({"detail": ORDERS_UNAVAILABLE}, status=503)
+    if status == 404:
+        return JsonResponse({"detail": "No such order."}, status=404)
+    if status != 200 or not isinstance(data, dict) or data.get("fulfilment") != "DELIVERY":
+        return JsonResponse({"detail": ORDERS_UNAVAILABLE}, status=503 if status != 200 else 404)
+    return JsonResponse(tracking_for_display(data, _tracking_of(request, reservation_ref)))
 
 
 CANCELLED = "Your order is cancelled. The food is back on sale for someone else."

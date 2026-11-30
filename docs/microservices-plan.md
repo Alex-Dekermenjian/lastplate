@@ -128,6 +128,22 @@ lastplate/
   Existing Compose volumes get the new database from the one-shot
   `db-setup` service (`docker/postgres/ensure-databases.sh`), never by
   deleting the volume.
+- **Delivery tracking (LP-95).** The restaurant moves a delivery Accepted →
+  Preparing → Out for delivery (courier name and phone) → Delivered through
+  `POST /api/shop/reservations/{ref}/delivery-step`. Under the order lock,
+  Reservations checks it is the next step and calls Delivery's
+  `POST /internal/jobs/{ref}/advance` (Delivery also refuses skipping or going
+  back, and stamps the time of each step); then, in one transaction, it saves
+  `Order.delivery_step`, a history row, one notification (one per order and
+  step, never depending on the broker) and one outbox event
+  (`DeliveryAccepted`, `DeliveryPreparing`, `DeliveryOutForDelivery`,
+  `DeliveryDelivered`; the LP-90 consumer only makes sure the same
+  notification exists). Delivered marks the order Paid. The customer reads
+  `GET /api/deliveries/{ref}` from Delivery (own job only): steps and times,
+  the courier once out for delivery, an estimated arrival; the order page
+  refreshes it every 5 seconds. The customer may cancel a delivery until
+  Preparing, the restaurant until Out for delivery; the pickup code cannot pay
+  a delivery order.
 
 ## 3. Responsibilities and data ownership
 

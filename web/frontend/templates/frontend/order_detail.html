@@ -44,6 +44,25 @@
     </div>
     {% endif %}
 
+    {% if order.is_delivery and order.tracking %}
+      {# LP-95: the delivery timeline; delivery-tracking.js refreshes it every few seconds. #}
+      <section class="delivery-tracking" data-tracking-url="{% url 'order-tracking' order.ref %}"
+               {% if order.tracking.finished %}data-finished{% endif %} aria-live="polite">
+        <h2>Delivery</h2>
+        <ol class="tracking-steps">
+          {% for step in order.tracking.steps %}
+            <li class="tracking-step{% if step.done %} tracking-step--done{% endif %}{% if step.current %} tracking-step--current{% endif %}" data-step="{{ step.step }}">
+              <span class="tracking-step__label">{{ step.label }}</span>
+              <span class="tracking-step__time muted" data-step-time>{{ step.time }}</span>
+            </li>
+          {% endfor %}
+        </ol>
+        <p data-courier{% if not order.tracking.courier_name %} hidden{% endif %}>Your courier: <strong data-courier-name>{{ order.tracking.courier_name }}</strong>
+          · <a data-courier-phone href="tel:{{ order.tracking.courier_phone|cut:' ' }}">{{ order.tracking.courier_phone }}</a></p>
+        <p data-eta{% if not order.tracking.eta %} hidden{% endif %}>Estimated arrival: <strong data-eta-time>{{ order.tracking.eta }}</strong></p>
+      </section>
+    {% endif %}
+
     {% if order.active and not order.is_delivery %}
       <p class="order-deadline">
         Pick up by <strong>{{ order.pick_up_by_time }}</strong>
@@ -96,7 +115,29 @@
     </dl>
     {% endif %}
 
-    {% if order.active %}
+    {% if order.active and order.is_delivery %}
+      {# LP-95: a delivery can be cancelled until the restaurant starts preparing it. #}
+      <div class="order-cancel" data-delivery-cancel{% if not order.delivery_can_cancel %} hidden{% endif %}>
+        <details class="confirm">
+          <summary class="button button--danger-outline button--block">Cancel order</summary>
+          <form method="post" action="{% url 'order-cancel' order.ref %}">
+            {% csrf_token %}
+            <p>Cancel this delivery? The food goes back on sale for other customers. This can't be undone.</p>
+            <button class="button button--danger button--block" type="submit">Yes, cancel order</button>
+          </form>
+        </details>
+      </div>
+      <p class="notice notice--warning order-cancel__late" data-delivery-too-late{% if order.delivery_can_cancel %} hidden{% endif %}>
+        The restaurant is already preparing your order, so it can't be cancelled here.
+        {% if order.place.phone %}
+          Please call {{ order.place.name|default:"the restaurant" }} on <a href="tel:{{ order.place.phone|cut:' ' }}">{{ order.place.phone }}</a>.
+        {% else %}
+          Please contact the restaurant.
+        {% endif %}
+      </p>
+    {% endif %}
+
+    {% if order.active and not order.is_delivery %}
       {# LP-27: cancel until pick-up-by; after that, call the restaurant. Reservations re-checks both. #}
       {% if not order.time_passed %}
         <div class="order-cancel" data-before-deadline>
@@ -121,5 +162,6 @@
     {% endif %}
   </article>
   <script src="{% static 'js/countdown.js' %}" defer></script>
+  {% if order.is_delivery %}<script src="{% static 'js/delivery-tracking.js' %}" defer></script>{% endif %}
 {% endif %}
 {% endblock %}

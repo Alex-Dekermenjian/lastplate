@@ -141,6 +141,7 @@ def write_service_env(name, folder, values):
             "ACCOUNTS_SERVICE_URL=http://127.0.0.1:8001",
             "MARKETPLACE_SERVICE_URL=http://127.0.0.1:8002",
             "RESERVATIONS_SERVICE_URL=http://127.0.0.1:8003",
+            "DELIVERY_SERVICE_URL=http://127.0.0.1:8004",
         ]
     if name == "reservations":
         lines.append("DELIVERY_SERVICE_URL=http://127.0.0.1:8004")

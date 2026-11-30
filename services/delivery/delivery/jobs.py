@@ -13,6 +13,7 @@ the order arrives in the request from Reservations.
 
 import re
 import uuid
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.db import IntegrityError, transaction
@@ -138,6 +139,82 @@ def cancel_job(ref, reason="", now=None):
         job.cancel_reason = reason
         job.save(update_fields=["status", "cancelled_at", "cancel_reason", "updated_at"])
     return job
+
+
+# LP-95: the steps the restaurant moves a job through, in order.
+ADVANCE_STEPS = (JobStatus.ACCEPTED, JobStatus.PREPARING, JobStatus.OUT_FOR_DELIVERY, JobStatus.DELIVERED)
+NAME_MAX = 100
+
+
+def advance_job(ref, to_step, courier_name="", courier_phone="", now=None):
+    """LP-95: move a job one step forward. Steps only move forward and only
+    one at a time; asking for the step the job is already at answers the
+    same again (Reservations may repeat a call it got no answer to).
+    Out for delivery needs the courier's name and phone. Raises JobRefused."""
+    if to_step not in [step.value for step in ADVANCE_STEPS]:
+        raise JobRefused("invalid_request", "step must be ACCEPTED, PREPARING, OUT_FOR_DELIVERY or DELIVERED.", 400)
+    to_step = JobStatus(to_step)
+    with transaction.atomic():
+        job = DeliveryJob.objects.select_for_update().filter(order_ref=ref).first()
+        if job is None:
+            raise JobRefused("not_found", "No delivery for this order.", 404)
+        if job.status == to_step:
+            return job
+        if job.status == JobStatus.CANCELLED:
+            raise JobRefused("cancelled", "This delivery was cancelled.", 409, job=job_data(job))
+        current = STEPS.index(JobStatus(job.status))
+        if STEPS.index(to_step) != current + 1:
+            following = STEPS[current + 1].label.lower() if current + 1 < len(STEPS) else "none"
+            raise JobRefused("steps_only_forward",
+                             f"This delivery is {job.get_status_display().lower()}; the next step is {following}.",
+                             409, job=job_data(job))
+        if to_step == JobStatus.OUT_FOR_DELIVERY:
+            name = courier_name.strip() if isinstance(courier_name, str) else ""
+            phone = courier_phone.strip() if isinstance(courier_phone, str) else ""
+            if not 2 <= len(name) <= NAME_MAX or not PHONE.match(phone):
+                raise JobRefused("courier_required", "Enter the courier's name and phone number.", 400)
+            job.courier_name, job.courier_phone = name, phone
+        job.status = to_step
+        setattr(job, STEP_TIME_FIELDS[to_step], now or timezone.now())
+        job.save()
+    return job
+
+
+# LP-95: a simple estimate of when the food arrives, from the latest step.
+ETA_MINUTES = {
+    JobStatus.REQUESTED: ("placed_at", 45),
+    JobStatus.ACCEPTED: ("accepted_at", 40),
+    JobStatus.PREPARING: ("preparing_at", 30),
+    JobStatus.OUT_FOR_DELIVERY: ("out_for_delivery_at", 20),
+}
+
+
+def estimated_arrival(job):
+    """When the food should arrive, or None once delivered or cancelled."""
+    rule = ETA_MINUTES.get(JobStatus(job.status))
+    if rule is None:
+        return None
+    start = getattr(job, rule[0]) or job.placed_at
+    return start + timedelta(minutes=rule[1])
+
+
+def tracking_data(job):
+    """LP-95: what the customer's tracking shows. The courier only once the
+    food is on its way."""
+    out = job.status in (JobStatus.OUT_FOR_DELIVERY, JobStatus.DELIVERED)
+    current = STEPS.index(JobStatus(job.status)) if job.status != JobStatus.CANCELLED else -1
+    return {
+        "order_ref": str(job.order_ref),
+        "status": job.status,
+        "status_label": job.get_status_display(),
+        "steps": [{"step": step.value, "label": step.label, "at": _iso(getattr(job, STEP_TIME_FIELDS[step])),
+                   "done": index <= current, "current": index == current}
+                  for index, step in enumerate(STEPS)],
+        "courier_name": job.courier_name if out else "",
+        "courier_phone": job.courier_phone if out else "",
+        "estimated_arrival": _iso(estimated_arrival(job)),
+        "cancelled_at": _iso(job.cancelled_at),
+    }
 
 
 def _iso(moment):

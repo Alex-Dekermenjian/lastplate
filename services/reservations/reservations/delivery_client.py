@@ -106,3 +106,25 @@ def cancel_job(ref, reason):
     logger.error("Unexpected cancel-job answer %s (%s) for %s", status,
                  body.get("code", "?") if isinstance(body, dict) else "?", ref)
     return FAULT
+
+
+REFUSED = "REFUSED"
+
+
+def advance_job(ref, step, courier_name="", courier_phone=""):
+    """LP-95: move the job one step forward. Returns (result, body):
+    DONE (Delivery is at that step now, also on a repeat), REFUSED (Delivery
+    said no: the body has its code and detail), UNKNOWN or FAULT."""
+    try:
+        status, body = _request("POST", f"/internal/jobs/{ref}/advance",
+                                {"step": step, "courier_name": courier_name, "courier_phone": courier_phone})
+    except DeliveryUnavailable:
+        return UNKNOWN, None
+    if status == 200 and _is_job(body, ref) and body.get("status") == step:
+        return DONE, body
+    if status in (400, 409) and isinstance(body, dict) and body.get("code") in (
+            "steps_only_forward", "cancelled", "courier_required"):
+        return REFUSED, body
+    logger.error("Unexpected advance-job answer %s (%s) for %s", status,
+                 body.get("code", "?") if isinstance(body, dict) else "?", ref)
+    return FAULT, body if isinstance(body, dict) else None

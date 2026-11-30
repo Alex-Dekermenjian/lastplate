@@ -28,7 +28,9 @@ from django.utils import timezone
 
 from . import marketplace_client as market
 from .checkout import item_ref
-from .models import VISIBLE_STATUSES, Actor, CancelledBy, Order, Status, SyncState
+from django.db.models import Q
+
+from .models import VISIBLE_STATUSES, Actor, CancelledBy, DeliveryStep, Fulfilment, Order, Status, SyncState
 from .orders import BEIRUT, beirut, change_status
 
 REFUSALS = {
@@ -61,6 +63,21 @@ def _too_late(order):
                          pick_up_by=order.pick_up_by.isoformat())
 
 
+# LP-95: a delivery order is cancelled by its step, not by the pickup time.
+# The customer may cancel until the restaurant starts preparing it; the
+# restaurant until it is out for delivery.
+CUSTOMER_MAY_CANCEL = (DeliveryStep.REQUESTED, DeliveryStep.ACCEPTED)
+SHOP_MAY_CANCEL = (DeliveryStep.REQUESTED, DeliveryStep.ACCEPTED, DeliveryStep.PREPARING)
+
+
+def _delivery_too_late_for_customer(order):
+    phone = order.shop_phone
+    detail = "The restaurant is already preparing your order, so it can't be cancelled here any more. "
+    detail += f"Please call the restaurant on {phone}." if phone else "Please contact the restaurant."
+    return CancelRefused("delivery_in_progress", detail, 409, shop_phone=phone,
+                         delivery_step=order.delivery_step)
+
+
 def cancel_by_customer(ref, customer_user_id, now=None):
     """Cancel one of the customer's own orders. Returns the order; raises
     CancelRefused when it is not theirs, not Reserved, or too late."""
@@ -75,7 +92,10 @@ def cancel_by_customer(ref, customer_user_id, now=None):
             code, detail = REFUSALS[Status(order.status)]
             raise CancelRefused(code, detail, 409, status=order.status)
         moment = now or timezone.now()
-        if moment >= order.pick_up_by:
+        if order.is_delivery:
+            if order.delivery_step not in CUSTOMER_MAY_CANCEL:
+                raise _delivery_too_late_for_customer(order)
+        elif moment >= order.pick_up_by:
             raise _too_late(order)
         order = change_status(order, Status.CANCELLED, actor=Actor.CUSTOMER, reason="Cancelled by the customer",
                               sync_state=SyncState.RELEASE_PENDING, expected_status=Status.CONFIRMED,
@@ -150,7 +170,11 @@ def cancel_by_shop(ref, shop, operator_user_id, reason, now=None):
             code, detail = REFUSALS[Status(order.status)]
             raise CancelRefused(code, detail, 409, status=order.status)
         moment = now or timezone.now()
-        if moment >= order.pick_up_by:
+        if order.is_delivery:
+            if order.delivery_step not in SHOP_MAY_CANCEL:
+                raise CancelRefused("out_for_delivery", "This order is already out for delivery, so it can't be "
+                                    "cancelled.", 409, delivery_step=order.delivery_step)
+        elif moment >= order.pick_up_by:
             # The customer did not come: it expires (a strike, LP-80) instead.
             raise CancelRefused("pickup_time_passed", "The pick-up time has passed, so this order can't be cancelled.",
                                 409, pick_up_by=order.pick_up_by.isoformat())
@@ -172,8 +196,10 @@ def cancel_all_for_today(shop, branch_id, operator_user_id, reason, now=None):
         raise CancelRefused("not_found", "No such branch.", 404)
     moment = now or timezone.now()
     _, end = today_bounds(moment)
-    refs = list(Order.objects.filter(shop_id=shop["id"], branch_id=branch_id, status=Status.CONFIRMED,
-                                     pick_up_by__gt=moment, pick_up_by__lt=end)
+    # LP-95: delivery orders of today too (they have no pickup deadline).
+    refs = list(Order.objects.filter(Q(pick_up_by__gt=moment) | Q(fulfilment=Fulfilment.DELIVERY),
+                                     shop_id=shop["id"], branch_id=branch_id, status=Status.CONFIRMED,
+                                     pick_up_by__lt=end)
                 .order_by("pick_up_by", "id").values_list("reservation_ref", flat=True))
     cancelled = []
     for ref in refs:

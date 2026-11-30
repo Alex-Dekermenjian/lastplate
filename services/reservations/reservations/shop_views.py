@@ -45,7 +45,8 @@ def shop_reservations(request):
     ids = [b["id"] for b in branches]
     orders = Order.objects.filter(shop_id=shop["id"], branch_id__in=ids,
                                   status__in=[Status.CONFIRMED, Status.COLLECTED], pick_up_by__gte=start, pick_up_by__lt=end)
-    count = orders.filter(status=Status.CONFIRMED, pick_up_by__gt=now).count()
+    # LP-95: a Reserved delivery has no pickup deadline, so it counts until delivered.
+    count = orders.filter(Q(pick_up_by__gt=now) | Q(fulfilment="DELIVERY"), status=Status.CONFIRMED).count()
     wanted_status = Status.COLLECTED if request.query_params.get("status") == "COLLECTED" else Status.CONFIRMED
     orders = orders.filter(status=wanted_status)
     branch = request.query_params.get("branch_id", "")

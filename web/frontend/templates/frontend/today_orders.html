@@ -74,8 +74,31 @@
       {% if order.active %}
         {% if not order.is_delivery %}<p>Pick up by <strong>{{ order.pick_up_by_time }}</strong> · <span class="countdown"{% if not order.time_passed %} data-deadline="{{ order.deadline_iso }}"{% endif %}>{{ order.countdown }}</span></p>{% endif %}
         {% if order.customer_phone %}<p>Customer phone: {{ order.customer_phone }}</p>{% endif %}
+        {% if order.is_delivery %}
+          {# LP-95: the delivery's next step; Reservations checks it is the next one. #}
+          <p>Delivery: <strong>{{ order.delivery_step_label }}</strong></p>
+          {% if order.next_step %}
+            <form method="post" action="{% url 'shop-delivery-step' order.ref %}" class="delivery-step">
+              {% csrf_token %}
+              <input type="hidden" name="return_branch" value="{{ selected_branch }}">
+              <input type="hidden" name="step" value="{{ order.next_step }}">
+              {% if order.next_step == "OUT_FOR_DELIVERY" %}
+                <div class="field">
+                  <label for="courier-name-{{ order.ref }}">Courier name</label>
+                  <input id="courier-name-{{ order.ref }}" name="courier_name" maxlength="100" required>
+                </div>
+                <div class="field">
+                  <label for="courier-phone-{{ order.ref }}">Courier phone</label>
+                  <input id="courier-phone-{{ order.ref }}" name="courier_phone" type="tel" maxlength="32" required>
+                </div>
+              {% endif %}
+              <button class="button button--primary" type="submit">{{ order.next_step_label }}</button>
+            </form>
+          {% endif %}
+        {% else %}
         <a href="{% url 'pickup-code' %}?branch_id={{ order.branch_id }}">Enter pickup code</a>
-        {% if not order.time_passed %}
+        {% endif %}
+        {% if order.shop_can_cancel %}
           {# LP-79: Reservations re-checks the shop, the status and the time. #}
           <details class="confirm owner-order__cancel">
             <summary class="button button--danger-outline">Cancel</summary>

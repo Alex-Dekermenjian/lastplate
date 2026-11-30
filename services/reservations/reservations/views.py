@@ -85,6 +85,9 @@ def order_data(order):
         "delivery_fee": str(order.delivery_fee),
         "items_total": str(order.items_total),
         "delivery": delivery_data(order),
+        # LP-95: the delivery's current step (None for pickup).
+        "delivery_step": order.delivery_step or None,
+        "delivery_step_label": order.get_delivery_step_display() if order.delivery_step else "",
         "lines": [
             {
                 "listing_id": line.listing_id,

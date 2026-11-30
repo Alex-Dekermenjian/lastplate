@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .authentication import IsOperator
-from .collection import CollectionRefused, UNDO_WINDOW, can_undo, pay_or_undo
+from .collection import DELIVERY_ORDER, CollectionRefused, UNDO_WINDOW, can_undo, pay_or_undo
 from .marketplace_client import MarketplaceUnavailable, operator_shop
 from .models import Order, PICKUP_CODE_REGEX, Status
 from .timers import expire_due_orders_quietly
@@ -58,6 +58,8 @@ def lookup(request):
         order = scoped.filter(status=Status.CONFIRMED).first() or scoped.filter(status=Status.EXPIRED).first()
         if order is None:
             raise CollectionRefused("not_found", "No order with this code here", 404)
+        if order.is_delivery:
+            raise CollectionRefused("delivery_order", DELIVERY_ORDER)
         if order.status == Status.EXPIRED or timezone.now() >= order.pick_up_by:
             raise CollectionRefused("pickup_expired", "The pickup deadline has passed.",
                                     pick_up_by=order.pick_up_by.isoformat())

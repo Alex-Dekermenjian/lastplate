@@ -60,6 +60,8 @@ def today_orders(request):
                 {**order_for_display(order), "customer_first_name": order.get("customer_first_name") or "Customer",
                  "collection_version": order.get("collection_version", 0), "can_undo": order.get("can_undo", False),
                  "branch_id": order.get("branch_id"),
+                 # LP-95: the delivery's next step, and whether the restaurant may still cancel.
+                 **delivery_controls(order),
                  "branch_name": order.get("branch_name") or next(
                      (b["name"] for b in data["branches"] if b["id"] == order.get("branch_id")), "Branch")}
                 for order in data["orders"]
@@ -71,6 +73,50 @@ def today_orders(request):
         else:
             context.update(branches=data["branches"], orders=rows, summary=data.get("summary"))
     return render(request, "frontend/today_orders.html", context, status=status)
+
+
+# LP-95: each delivery step leads to the next, with the button that does it.
+NEXT_STEP = {"REQUESTED": ("ACCEPTED", "Accept order"), "ACCEPTED": ("PREPARING", "Start preparing"),
+             "PREPARING": ("OUT_FOR_DELIVERY", "Out for delivery"),
+             "OUT_FOR_DELIVERY": ("DELIVERED", "Delivered, cash received")}
+SHOP_MAY_CANCEL = ("REQUESTED", "ACCEPTED", "PREPARING")
+STEP_UNAVAILABLE = "We couldn't update the delivery. Check the list below and try again if needed."
+
+
+def delivery_controls(order):
+    """What Today's orders offers for one order. Pickup orders keep their
+    rule exactly: cancel until pick-up-by."""
+    display = order_for_display(order)
+    if not display["is_delivery"]:
+        return {"shop_can_cancel": not display["time_passed"], "next_step": None, "next_step_label": ""}
+    step = display["delivery_step"]
+    following = NEXT_STEP.get(step) if display["active"] else None
+    return {"shop_can_cancel": display["active"] and step in SHOP_MAY_CANCEL,
+            "next_step": following[0] if following else None, "next_step_label": following[1] if following else ""}
+
+
+@operator_required
+@require_POST
+def delivery_step(request, reservation_ref):
+    """LP-95: move one delivery order to its next step. Reservations decides
+    (this shop's order, the next step only) and tells the Delivery service."""
+    payload = {"step": request.POST.get("step", "")}
+    if payload["step"] == "OUT_FOR_DELIVERY":
+        payload.update(courier_name=request.POST.get("courier_name", "").strip(),
+                       courier_phone=request.POST.get("courier_phone", "").strip())
+    try:
+        status, data = authenticated_call(request, services.shop_delivery_step, reservation_ref, payload)
+    except ServiceUnavailable:
+        status, data = 503, None
+    if status == 200 and isinstance(data, dict):
+        label = data.get("delivery_step_label") or "updated"
+        code = data.get("pickup_code") if isinstance(data.get("pickup_code"), str) else ""
+        messages.success(request, f"Order {code}: {label}." if code else f"Delivery: {label}.")
+    elif status in (400, 404, 409) and isinstance(data, dict) and isinstance(data.get("detail"), str):
+        messages.error(request, data["detail"])
+    else:
+        messages.error(request, STEP_UNAVAILABLE)
+    return _back_to_orders(request)
 
 
 @operator_required

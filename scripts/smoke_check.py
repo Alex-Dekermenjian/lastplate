@@ -32,7 +32,7 @@ PORTS = {"accounts": 8001, "marketplace": 8002, "reservations": 8003, "web": 800
 # LP-94: Delivery is a domain service with its own database too.
 DOMAIN_SERVICES = ("accounts", "marketplace", "reservations", "delivery")
 # The services the web status page checks over their health APIs.
-WEB_CHECKS = ("accounts", "marketplace", "reservations")
+WEB_CHECKS = ("accounts", "marketplace", "reservations", "delivery")  # LP-95: web reads tracking
 
 failures = []
 

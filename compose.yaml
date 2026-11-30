@@ -299,6 +299,8 @@ services:
       # LP-87: through NGINX, which spreads calls over the replicas.
       MARKETPLACE_SERVICE_URL: http://marketplace-lb:8000
       RESERVATIONS_SERVICE_URL: http://reservations:8000
+      # LP-95: the customer's delivery tracking.
+      DELIVERY_SERVICE_URL: http://delivery:8000
       # Where the visitor's browser reaches Marketplace's Django admin (the staff
       # backup). Photos do not use it: web serves them at /media/ (LP-46).
       MARKETPLACE_PUBLIC_URL: http://127.0.0.1:8002

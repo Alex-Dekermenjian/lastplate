@@ -41,6 +41,11 @@ from django.utils.dateparse import parse_datetime
 logger = logging.getLogger("reservations.events")
 
 ORDER_PLACED, ORDER_CANCELLED, ORDER_PAID, ORDER_EXPIRED = "OrderPlaced", "OrderCancelled", "OrderPaid", "OrderExpired"
+# LP-95: one event per delivery step (reservations.delivery_steps), sent the
+# same way. The payload has IDs and the step only: no address, phone or courier.
+DELIVERY_EVENTS = {"ACCEPTED": "DeliveryAccepted", "PREPARING": "DeliveryPreparing",
+                   "OUT_FOR_DELIVERY": "DeliveryOutForDelivery", "DELIVERED": "DeliveryDelivered"}
+DELIVERY_EVENT_STEPS = {kind: step for step, kind in DELIVERY_EVENTS.items()}
 
 _shared = {"client": None, "url": None, "down_until": 0.0}
 
@@ -68,6 +73,20 @@ def record(order, from_status, to_status, actor, reason, moment):
                  "shop_id": order.shop_id, "branch_id": order.branch_id, "from_status": str(from_status),
                  "to_status": str(to_status), "actor": str(actor), "reason": reason,
                  "total_cash": str(order.total_cash), "occurred_at": moment.isoformat()})
+    transaction.on_commit(publish_pending_quietly)
+    return event
+
+
+def record_delivery_step(order, step, moment):
+    """LP-95: called by delivery_steps.advance inside its transaction, like
+    record() for status changes."""
+    from .models import OutboxEvent
+
+    event = OutboxEvent.objects.create(
+        event_type=DELIVERY_EVENTS[str(step)], reservation_ref=order.reservation_ref, created_at=moment,
+        payload={"reservation_ref": str(order.reservation_ref), "customer_user_id": order.customer_user_id,
+                 "shop_id": order.shop_id, "branch_id": order.branch_id, "step": str(step),
+                 "occurred_at": moment.isoformat()})
     transaction.on_commit(publish_pending_quietly)
     return event
 
@@ -156,6 +175,14 @@ def handle(event_id, kind, payload):
                 notifications.on_status_change(
                     order, Status(payload["from_status"]), Status(payload["to_status"]),
                     Actor(payload["actor"]), payload.get("reason", ""),
+                    parse_datetime(payload.get("occurred_at") or "") or timezone.now())
+        elif kind in DELIVERY_EVENT_STEPS:
+            # LP-95: the same idempotent function delivery_steps already
+            # called, so the step's notification exists exactly once.
+            order = Order.objects.filter(reservation_ref=payload.get("reservation_ref")).first()
+            if order is not None:
+                notifications.on_delivery_step(
+                    order, DELIVERY_EVENT_STEPS[kind],
                     parse_datetime(payload.get("occurred_at") or "") or timezone.now())
     return True
 

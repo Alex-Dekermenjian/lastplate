@@ -72,9 +72,10 @@ class StatusPageTests(TestCase):
         with mock.patch("frontend.views.urlopen", side_effect=URLError("down")):
             response = self.client.get(reverse("home"))
         self.assertEqual(response.status_code, 200)
-        for name in ("accounts", "marketplace", "reservations"):
+        # LP-95: Delivery too, since the web reads the customer's tracking from it.
+        for name in ("accounts", "marketplace", "reservations", "delivery"):
             self.assertContains(response, name)
-        self.assertContains(response, "unreachable", count=3)
+        self.assertContains(response, "unreachable", count=4)
 
     def test_ready_service_is_reported_ready(self):
         upstream = mock.MagicMock()

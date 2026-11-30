@@ -717,6 +717,19 @@ def shop_cancel_all(access, branch_id, reason):
                  {"branch_id": branch_id, "reason": reason}, token=access)
 
 
+# LP-95: the customer's delivery tracking (Delivery answers only for this
+# token's customer), and the restaurant's next delivery step (Reservations).
+@sensitive_variables("access")
+def delivery_tracking(access, reservation_ref):
+    return _call("delivery", "GET", f"/api/deliveries/{reservation_ref}", token=access)
+
+
+@sensitive_variables("access", "payload")
+def shop_delivery_step(access, reservation_ref, payload):
+    return _call("reservations", "POST", f"/api/shop/reservations/{reservation_ref}/delivery-step", payload,
+                 token=access)
+
+
 # LP-82: a customer's favourite restaurants. Marketplace finds the customer
 # from the token, so these never name a customer.
 @sensitive_variables("access")

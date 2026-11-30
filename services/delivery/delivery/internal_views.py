@@ -11,6 +11,11 @@ GET  /internal/jobs/{order_ref}
 POST /internal/jobs/{order_ref}/cancel   {"reason": "..."}
     200 the cancelled job (also when it already was); 404 not_found;
     409 too_late once it is out for delivery or delivered.
+POST /internal/jobs/{order_ref}/advance   (LP-95)
+    {"step": "ACCEPTED" | "PREPARING" | "OUT_FOR_DELIVERY" | "DELIVERED",
+     "courier_name", "courier_phone" (needed for OUT_FOR_DELIVERY)}
+    200 the job (also when it is already at that step); 404 not_found;
+    409 steps_only_forward / cancelled; 400 courier_required / invalid_request.
 """
 
 from django.views.decorators.cache import never_cache
@@ -18,7 +23,7 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from .jobs import JobRefused, cancel_job, create_job, job_data
+from .jobs import JobRefused, advance_job, cancel_job, create_job, job_data
 from .models import DeliveryJob
 from .service_auth import internal_endpoint
 
@@ -63,6 +68,20 @@ def job_cancel(request, ref):
     body = _body(request) or {}
     try:
         job = cancel_job(ref, body.get("reason", ""))
+    except JobRefused as refused:
+        return Response(refused.body, status=refused.http_status)
+    return Response(job_data(job))
+
+
+@never_cache
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@internal_endpoint(CALLERS)
+def job_advance(request, ref):
+    body = _body(request) or {}
+    try:
+        job = advance_job(ref, body.get("step"), body.get("courier_name", ""), body.get("courier_phone", ""))
     except JobRefused as refused:
         return Response(refused.body, status=refused.http_status)
     return Response(job_data(job))

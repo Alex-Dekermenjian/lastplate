@@ -25,6 +25,7 @@ from .models import (
     Actor,
     CancelledBy,
     DeliveryRequest,
+    DeliveryStep,
     Fulfilment,
     Order,
     OrderEvent,
@@ -149,6 +150,8 @@ def create_order(*, customer_user_id, shop_id, branch_id, request_key, lines, no
                     **_place_fields(place),
                     fulfilment=Fulfilment.DELIVERY if delivery is not None else Fulfilment.PICKUP,
                     delivery_fee=fee,
+                    # LP-95: a delivery starts waiting for the restaurant.
+                    delivery_step=DeliveryStep.REQUESTED if delivery is not None else "",
                 )
                 if delivery is not None:
                     DeliveryRequest.objects.create(

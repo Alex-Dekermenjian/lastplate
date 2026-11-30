@@ -71,6 +71,8 @@ urlpatterns = [
     path("orders/<uuid:reservation_ref>/", order_views.order_detail, name="order-detail"),
     # LP-27: the customer cancels before the pick-up-by time.
     path("orders/<uuid:reservation_ref>/cancel/", order_views.order_cancel, name="order-cancel"),
+    # LP-95: the delivery timeline, refreshed by the order page every few seconds.
+    path("orders/<uuid:reservation_ref>/tracking/", order_views.order_tracking, name="order-tracking"),
 
     # LP-18: the Search tab of the customer's bottom bar (My orders is LP-78, above).
     path("search/", customer_views.search, name="search"),
@@ -127,6 +129,9 @@ urlpatterns = [
     # LP-79: the restaurant cancels an order, or all of a branch's for today, with a reason.
     path("workspace/orders/<uuid:reservation_ref>/cancel/", shop_order_views.cancel_order, name="shop-cancel-order"),
     path("workspace/orders/cancel-all/", shop_order_views.cancel_all_today, name="shop-cancel-all"),
+    # LP-95: Accept, Start preparing, Out for delivery, Delivered.
+    path("workspace/orders/<uuid:reservation_ref>/delivery-step/", shop_order_views.delivery_step,
+         name="shop-delivery-step"),
     path("workspace/finish-setup/", account_views.finish_setup, name="finish-setup"),
     path("workspace/profile/", account_views.shop_profile, name="shop-profile"),
     # LP-68: the restaurant's branches (up to 3).
