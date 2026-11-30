@@ -284,6 +284,8 @@ def view_cart(request):
         "delivery": delivery_option(first_offer, total) if first_offer else None,
         "delivery_chosen": cart.get("fulfilment") == "DELIVERY",
         "delivery_form": cart.get("delivery_form") or {},
+        # LP-96: cash stays the default.
+        "online_chosen": cart.get("payment_method") == "ONLINE",
     })
 
 
@@ -374,6 +376,13 @@ def checkout(request):
             args = (key, lines, phone, delivery)
         elif cart.pop("fulfilment", None):
             save_cart(request, cart)
+        # LP-96: Pay online only when chosen; cash sends exactly what it always did.
+        online = request.POST.get("payment_method") == "ONLINE"
+        if online:
+            args = (key, lines, phone, delivery, "ONLINE")
+        if online != (cart.get("payment_method") == "ONLINE"):
+            cart["payment_method"] = "ONLINE" if online else "CASH"
+            save_cart(request, cart)
         status, data = authenticated_call(request, services.create_reservation, *args)
     except ServiceUnavailable:
         # Unknown outcome: keep the same key, so pressing again continues it.
@@ -381,6 +390,9 @@ def checkout(request):
         return redirect("cart")
 
     data = data if isinstance(data, dict) else {}
+    if status in (200, 201) and data.get("status") == "PAYMENT_PENDING" and data.get("reservation_ref"):
+        # LP-96: the food is held; the cart stays until the payment succeeds.
+        return redirect("order-pay", reservation_ref=data["reservation_ref"])
     if status in (200, 201) and data.get("pickup_code") and data.get("reservation_ref"):
         # LP-78: straight to the order page the customer shows at the counter.
         save_cart(request, empty_cart())

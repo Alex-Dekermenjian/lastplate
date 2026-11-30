@@ -58,7 +58,8 @@ def main():
           "it signs in to ghcr.io with the built-in GITHUB_TOKEN")
     for image, context in (("accounts", "services/accounts"), ("marketplace", "services/marketplace"),
                            ("reservations", "services/reservations"), ("web", "web"),
-                           ("delivery", "services/delivery")):  # LP-94
+                           ("delivery", "services/delivery"),  # LP-94
+                           ("payment", "services/payment")):  # LP-96
         check(f"image: {image}\n            context: {context}" in publish,
               f"it builds the {image} image from {context}")
     check("ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lastplate-" in publish,

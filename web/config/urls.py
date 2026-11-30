@@ -73,6 +73,8 @@ urlpatterns = [
     path("orders/<uuid:reservation_ref>/cancel/", order_views.order_cancel, name="order-cancel"),
     # LP-95: the delivery timeline, refreshed by the order page every few seconds.
     path("orders/<uuid:reservation_ref>/tracking/", order_views.order_tracking, name="order-tracking"),
+    # LP-96: the demo payment page for a Pay online order.
+    path("orders/<uuid:reservation_ref>/pay/", order_views.order_pay, name="order-pay"),
 
     # LP-18: the Search tab of the customer's bottom bar (My orders is LP-78, above).
     path("search/", customer_views.search, name="search"),

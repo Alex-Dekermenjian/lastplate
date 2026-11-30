@@ -37,6 +37,8 @@ REFUSALS = {
     Status.CANCELLED: ("already_cancelled", "This order is already cancelled."),
     Status.COLLECTED: ("already_paid", "This order was already picked up and paid, so it can't be cancelled."),
     Status.EXPIRED: ("expired", "This order has expired, so it can't be cancelled."),
+    # LP-96: not paid yet; it is cancelled by itself if the payment is not made.
+    Status.PAYMENT_PENDING: ("awaiting_payment", "This order is waiting for payment. If you do not pay, it is cancelled by itself."),
 }
 
 
@@ -88,17 +90,21 @@ def cancel_by_customer(ref, customer_user_id, now=None):
         # 404, as for reading it (LP-78), so a reference reveals nothing.
         if order is None or order.status not in VISIBLE_STATUSES:
             raise CancelRefused("not_found", "No such order.", 404)
-        if order.status != Status.CONFIRMED:
+        # LP-96: an order still waiting for payment may be cancelled too (the
+        # customer chose to pay cash instead); nothing was charged.
+        if order.status not in (Status.CONFIRMED, Status.PAYMENT_PENDING):
             code, detail = REFUSALS[Status(order.status)]
             raise CancelRefused(code, detail, 409, status=order.status)
         moment = now or timezone.now()
-        if order.is_delivery:
+        if order.status == Status.PAYMENT_PENDING:
+            pass
+        elif order.is_delivery:
             if order.delivery_step not in CUSTOMER_MAY_CANCEL:
                 raise _delivery_too_late_for_customer(order)
         elif moment >= order.pick_up_by:
             raise _too_late(order)
         order = change_status(order, Status.CANCELLED, actor=Actor.CUSTOMER, reason="Cancelled by the customer",
-                              sync_state=SyncState.RELEASE_PENDING, expected_status=Status.CONFIRMED,
+                              sync_state=SyncState.RELEASE_PENDING, expected_status=order.status,
                               now=moment)
 
     return _tell_marketplace(order, SyncState.RELEASE_PENDING,

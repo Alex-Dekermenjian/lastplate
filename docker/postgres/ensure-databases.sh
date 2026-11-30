@@ -26,4 +26,6 @@ SQL
 }
 
 ensure_service_database lastplate_delivery "$DELIVERY_DB_PASSWORD"
+# LP-96
+ensure_service_database lastplate_payment "$PAYMENT_DB_PASSWORD"
 echo "Service databases are in place."

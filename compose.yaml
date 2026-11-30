@@ -4,7 +4,7 @@
 # repository's private .env:
 #   docker compose --env-file compose.env up -d --build --wait
 #
-# One PostgreSQL server hosts five separate databases, each with its own login
+# One PostgreSQL server hosts six separate databases, each with its own login
 # role. Its data lives in the lastplate-dev_pgdata volume, which is separate from
 # any PostgreSQL installed on your computer. Uploaded photos live in the
 # lastplate-dev_marketplace_media volume. Never add --volumes (-v) to
@@ -39,6 +39,8 @@ services:
       WEB_DB_PASSWORD: ${WEB_DB_PASSWORD:?missing from compose.env}
       # LP-94: only used when the volume is new (docker/postgres/init).
       DELIVERY_DB_PASSWORD: ${DELIVERY_DB_PASSWORD:?Run scripts/init_dev_env.py to add it to compose.env}
+      # LP-96
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?Run scripts/init_dev_env.py to add it to compose.env}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -65,6 +67,7 @@ services:
     environment:
       PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD}
       DELIVERY_DB_PASSWORD: ${DELIVERY_DB_PASSWORD}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
     volumes:
       - ./docker/postgres/ensure-databases.sh:/ensure-databases.sh:ro
     command: ["sh", "/ensure-databases.sh"]
@@ -201,6 +204,10 @@ services:
       # and the timer sends them when Delivery answers.
       DELIVERY_SERVICE_URL: http://delivery:8000
       DELIVERY_SERVICE_KEY: ${RESERVATIONS_TO_DELIVERY_KEY:-}
+      # LP-96: the demo Payment service and the key it expects. Called
+      # synchronously when the customer presses Pay (never for cash orders).
+      PAYMENT_SERVICE_URL: http://payment:8000
+      PAYMENT_SERVICE_KEY: ${RESERVATIONS_TO_PAYMENT_KEY:-}
     volumes: &reservations-volumes
       # Only Accounts' public key, read-only, as for Marketplace.
       - type: bind
@@ -281,6 +288,37 @@ services:
         read_only: true
     ports:
       - "127.0.0.1:8004:8000"
+
+  # LP-96: a demo payment provider (no real cards, no real money), in its own
+  # database lastplate_payment. Only Reservations calls it. It stores the
+  # card's last 4 digits only.
+  payment:
+    <<: *service-defaults
+    build: ./services/payment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
+    environment:
+      DJANGO_SECRET_KEY: ${PAYMENT_SECRET_KEY:?Run scripts/init_dev_env.py to add it to compose.env}
+      DJANGO_DEBUG: "True"
+      DJANGO_ALLOWED_HOSTS: payment,127.0.0.1,localhost
+      HEALTH_EXPOSE_DETAILS: "True"
+      DB_NAME: lastplate_payment
+      DB_USER: lastplate_payment
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      RESERVATIONS_SERVICE_KEY: ${RESERVATIONS_TO_PAYMENT_KEY:-}
+      DEMO_CLOCK_FILE: /demo-clock/clock.json
+    volumes:
+      - type: bind
+        source: ./.demo-clock
+        target: /demo-clock
+        read_only: true
+    ports:
+      - "127.0.0.1:8005:8000"
 
   web:
     <<: *service-defaults

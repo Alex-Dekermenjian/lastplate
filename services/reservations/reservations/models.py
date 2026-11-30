@@ -37,6 +37,8 @@ class Status(models.TextChoices):
     # Labels are the words customers and shops see (docs/microservices-plan.md
     # §6). PROCESSING and NOT_RESERVED are internal and never shown as orders.
     PROCESSING = "PROCESSING", "Processing"
+    # LP-96: Pay online: the stock is held while the customer pays.
+    PAYMENT_PENDING = "PAYMENT_PENDING", "Awaiting payment"
     CONFIRMED = "CONFIRMED", "Reserved"
     NOT_RESERVED = "NOT_RESERVED", "Not reserved"
     CANCELLED = "CANCELLED", "Cancelled"
@@ -46,13 +48,15 @@ class Status(models.TextChoices):
 
 # The four statuses customers and shops ever see, with their wording.
 VISIBLE_STATUSES = {
+    # LP-96: the customer sees it while paying (restaurants never do).
+    Status.PAYMENT_PENDING: "Awaiting payment",
     Status.CONFIRMED: "Reserved",
     Status.COLLECTED: "Paid",
     Status.CANCELLED: "Cancelled",
     Status.EXPIRED: "Expired",
 }
 # Orders that still hold a pickup code at the counter.
-OPEN_STATUSES = (Status.PROCESSING, Status.CONFIRMED)
+OPEN_STATUSES = (Status.PROCESSING, Status.PAYMENT_PENDING, Status.CONFIRMED)
 
 
 class SyncState(models.TextChoices):
@@ -84,6 +88,21 @@ class Fulfilment(models.TextChoices):
 
     PICKUP = "PICKUP", "Pickup"
     DELIVERY = "DELIVERY", "Delivery"
+
+
+class PaymentMethod(models.TextChoices):
+    """LP-96: cash at pickup or on delivery (as always), or paid online."""
+
+    CASH = "CASH", "Cash"
+    ONLINE = "ONLINE", "Paid online"
+
+
+class RefundState(models.TextChoices):
+    """LP-96: a paid-online order that was cancelled gets its money back."""
+
+    NONE = "", "Not refunded"
+    REFUND_PENDING = "REFUND_PENDING", "Refund pending"
+    REFUNDED = "REFUNDED", "Refunded"
 
 
 class DeliveryStep(models.TextChoices):
@@ -171,6 +190,20 @@ class Order(models.Model):
     delivery_step = models.CharField(max_length=20, choices=DeliveryStep.choices, blank=True, default="",
                                      db_default="")
 
+    # LP-96: how it is paid. Cash is what LastPlate always did. For Pay online
+    # the order keeps the Payment service's transaction id and the card's
+    # last 4 digits only (never the full number or the CVC).
+    payment_method = models.CharField(max_length=10, choices=PaymentMethod.choices, default=PaymentMethod.CASH,
+                                      db_default=PaymentMethod.CASH)
+    paid_online_at = models.DateTimeField(null=True, blank=True)
+    payment_transaction_id = models.UUIDField(null=True, blank=True)
+    card_last4 = models.CharField(max_length=4, blank=True, default="", db_default="")
+    payment_failure = models.CharField(max_length=200, blank=True, default="", db_default="")
+    refund_state = models.CharField(max_length=20, choices=RefundState.choices, blank=True, default="",
+                                    db_default="")
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    refund_attempts = models.PositiveIntegerField(default=0, db_default=0)
+
     objects = OrderQuerySet.as_manager()
 
     class Meta:
@@ -182,7 +215,7 @@ class Order(models.Model):
             # consumption claim. Undo must never collide with a new order.
             models.UniqueConstraint(
                 fields=["branch_id", "pickup_code"],
-                condition=Q(status__in=["PROCESSING", "CONFIRMED"]) | Q(
+                condition=Q(status__in=["PROCESSING", "PAYMENT_PENDING", "CONFIRMED"]) | Q(
                     status="COLLECTED", sync_state="CONSUME_PENDING", consumption_started_at__isnull=True),
                 name="order_unique_open_pickup_code_per_branch",
             ),
@@ -426,6 +459,10 @@ class NotificationKind(models.TextChoices):
     DELIVERY_PREPARING = "DELIVERY_PREPARING", "Delivery being prepared"
     DELIVERY_ON_THE_WAY = "DELIVERY_ON_THE_WAY", "Delivery on the way"
     DELIVERY_DELIVERED = "DELIVERY_DELIVERED", "Delivered"
+    # LP-96: one each.
+    PAYMENT_SUCCEEDED = "PAYMENT_SUCCEEDED", "Payment succeeded"
+    PAYMENT_FAILED = "PAYMENT_FAILED", "Payment failed"
+    PAYMENT_REFUNDED = "PAYMENT_REFUNDED", "Payment refunded"
 
 
 class Notification(models.Model):

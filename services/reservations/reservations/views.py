@@ -88,6 +88,13 @@ def order_data(order):
         # LP-95: the delivery's current step (None for pickup).
         "delivery_step": order.delivery_step or None,
         "delivery_step_label": order.get_delivery_step_display() if order.delivery_step else "",
+        # LP-96: cash or paid online (last 4 digits only), and any refund.
+        "payment_method": order.payment_method,
+        "paid_online": order.paid_online_at is not None,
+        "card_last4": order.card_last4,
+        "payment_failure": order.payment_failure,
+        "refund_state": order.refund_state or None,
+        "refunded_at": order.refunded_at.isoformat() if order.refunded_at else None,
         "lines": [
             {
                 "listing_id": line.listing_id,
@@ -132,7 +139,9 @@ def reservations(request):
         result = place_order(request.user.id, data.get("request_key"), data.get("lines"),
                              customer_first_name=first, customer_phone=phone.strip(),
                              # LP-94: absent means pickup, as always.
-                             fulfilment=data.get("fulfilment"), delivery=data.get("delivery"))
+                             fulfilment=data.get("fulfilment"), delivery=data.get("delivery"),
+                             # LP-96: absent means cash, as always.
+                             payment_method=data.get("payment_method"))
     except CheckoutRefused as refused:
         body = {"code": refused.code, "detail": refused.detail}
         if refused.problems:
@@ -170,6 +179,25 @@ def reservation_cancel(request, ref):
     try:
         order = cancel_by_customer(ref, request.user.id)
     except CancelRefused as refused:
+        return Response(refused.body, status=refused.http_status)
+    return Response(order_data(order))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsCustomer])
+def reservation_pay(request, ref):
+    """LP-96: POST /api/reservations/{ref}/pay (customer token)
+    {"card": {"number", "expiry", "cvc"}}. Synchronous: Payment answers
+    before this does. 200 the order, Reserved and Paid online; 400 the card
+    details were refused (nothing charged, try again); 402 payment_declined
+    (the order is cancelled and its food released); 503 payment_unavailable
+    (likewise: nothing is confirmed); 404 / 409 not payable."""
+    from .payment_flow import PayRefused, pay
+
+    data = request.data if isinstance(request.data, dict) else {}
+    try:
+        order = pay(ref, request.user.id, data.get("card"))
+    except PayRefused as refused:
         return Response(refused.body, status=refused.http_status)
     return Response(order_data(order))
 

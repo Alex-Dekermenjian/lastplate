@@ -46,6 +46,9 @@ ORDER_PLACED, ORDER_CANCELLED, ORDER_PAID, ORDER_EXPIRED = "OrderPlaced", "Order
 DELIVERY_EVENTS = {"ACCEPTED": "DeliveryAccepted", "PREPARING": "DeliveryPreparing",
                    "OUT_FOR_DELIVERY": "DeliveryOutForDelivery", "DELIVERED": "DeliveryDelivered"}
 DELIVERY_EVENT_STEPS = {kind: step for step, kind in DELIVERY_EVENTS.items()}
+# LP-96: after the Payment service decided (never deciding anything themselves).
+PAYMENT_SUCCEEDED, PAYMENT_FAILED, PAYMENT_REFUNDED = "PaymentSucceeded", "PaymentFailed", "PaymentRefunded"
+PAYMENT_OUTCOMES = {PAYMENT_SUCCEEDED: "SUCCEEDED", PAYMENT_FAILED: "FAILED", PAYMENT_REFUNDED: "REFUNDED"}
 
 _shared = {"client": None, "url": None, "down_until": 0.0}
 
@@ -53,7 +56,7 @@ _shared = {"client": None, "url": None, "down_until": 0.0}
 def event_type(from_status, to_status):
     from .models import Status
 
-    if to_status == Status.CONFIRMED and from_status == Status.PROCESSING:
+    if to_status == Status.CONFIRMED and from_status in (Status.PROCESSING, Status.PAYMENT_PENDING):
         return ORDER_PLACED
     return {Status.CANCELLED: ORDER_CANCELLED, Status.COLLECTED: ORDER_PAID,
             Status.EXPIRED: ORDER_EXPIRED}.get(to_status)
@@ -87,6 +90,20 @@ def record_delivery_step(order, step, moment):
         payload={"reservation_ref": str(order.reservation_ref), "customer_user_id": order.customer_user_id,
                  "shop_id": order.shop_id, "branch_id": order.branch_id, "step": str(step),
                  "occurred_at": moment.isoformat()})
+    transaction.on_commit(publish_pending_quietly)
+    return event
+
+
+def record_payment(order, kind, moment):
+    """LP-96: called inside the transaction that recorded the payment's
+    outcome. IDs, the amount and the outcome only: never card details."""
+    from .models import OutboxEvent
+
+    event = OutboxEvent.objects.create(
+        event_type=kind, reservation_ref=order.reservation_ref, created_at=moment,
+        payload={"reservation_ref": str(order.reservation_ref), "customer_user_id": order.customer_user_id,
+                 "shop_id": order.shop_id, "amount": str(order.total_cash), "currency": "USD",
+                 "outcome": PAYMENT_OUTCOMES[kind], "occurred_at": moment.isoformat()})
     transaction.on_commit(publish_pending_quietly)
     return event
 
@@ -176,6 +193,13 @@ def handle(event_id, kind, payload):
                     order, Status(payload["from_status"]), Status(payload["to_status"]),
                     Actor(payload["actor"]), payload.get("reason", ""),
                     parse_datetime(payload.get("occurred_at") or "") or timezone.now())
+        elif kind in PAYMENT_OUTCOMES:
+            # LP-96: only makes sure the notification exists; the payment
+            # itself was decided synchronously by the Payment service.
+            order = Order.objects.filter(reservation_ref=payload.get("reservation_ref")).first()
+            if order is not None:
+                notifications.on_payment(order, PAYMENT_OUTCOMES[kind],
+                                         parse_datetime(payload.get("occurred_at") or "") or timezone.now())
         elif kind in DELIVERY_EVENT_STEPS:
             # LP-95: the same idempotent function delivery_steps already
             # called, so the step's notification exists exactly once.

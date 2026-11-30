@@ -37,7 +37,10 @@ BEIRUT = ZoneInfo("Asia/Beirut")
 
 # Allowed ordinary moves (§6). LP-24 adds an explicit guarded Paid undo below.
 ALLOWED_CHANGES = {
-    Status.PROCESSING: {Status.CONFIRMED, Status.NOT_RESERVED, Status.CANCELLED, Status.EXPIRED},
+    Status.PROCESSING: {Status.CONFIRMED, Status.NOT_RESERVED, Status.CANCELLED, Status.EXPIRED,
+                        Status.PAYMENT_PENDING},
+    # LP-96: paid (Reserved) or not (Cancelled, the stock released).
+    Status.PAYMENT_PENDING: {Status.CONFIRMED, Status.CANCELLED},
     Status.CONFIRMED: {Status.CANCELLED, Status.COLLECTED, Status.EXPIRED},
 }
 # Who may cancel, and which cancelled_by value that records.
@@ -103,7 +106,7 @@ def _place_fields(place):
 
 
 def create_order(*, customer_user_id, shop_id, branch_id, request_key, lines, now=None, place=None, customer_first_name="", customer_phone="",
-                 delivery=None, delivery_fee=Decimal("0")):
+                 delivery=None, delivery_fee=Decimal("0"), payment_method=None):
     """Store a new PROCESSING order with its item copies and first history row.
 
     LP-78: `place` (shop_name, branch_name, pickup_address, shop_phone) is
@@ -152,6 +155,8 @@ def create_order(*, customer_user_id, shop_id, branch_id, request_key, lines, no
                     delivery_fee=fee,
                     # LP-95: a delivery starts waiting for the restaurant.
                     delivery_step=DeliveryStep.REQUESTED if delivery is not None else "",
+                    # LP-96: cash unless the customer chose Pay online.
+                    payment_method=payment_method or "CASH",
                 )
                 if delivery is not None:
                     DeliveryRequest.objects.create(
@@ -244,6 +249,11 @@ def change_status(order, to_status, *, actor, reason="", sync_state=None, expect
         if to_status == Status.CANCELLED and locked.is_delivery:
             from .delivery_jobs import request_cancel
             request_cancel(locked, moment)
+        # LP-96: a cancelled order that was paid online is refunded right
+        # after the commit (compensation); the timer retries if needed.
+        if to_status == Status.CANCELLED and locked.paid_online_at is not None:
+            from .payment_flow import request_refund
+            request_refund(locked, moment)
     return locked
 
 

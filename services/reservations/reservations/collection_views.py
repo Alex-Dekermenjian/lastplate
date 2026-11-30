@@ -80,7 +80,9 @@ def collect(request, ref, undo=False):
         version = data.get("version")
         if type(version) is not int or not 0 <= version < 2147483647:
             raise CollectionRefused("invalid_request", "A valid payment version is required.", 400)
-        if not undo and data.get("cash_received") is not True:
+        # LP-96: a paid-online order is handed over without asking for cash.
+        paid_online = Order.objects.filter(reservation_ref=ref, paid_online_at__isnull=False).exists()
+        if not undo and data.get("cash_received") is not True and not paid_online:
             raise CollectionRefused("cash_required", "Confirm that the cash was received.", 400)
         order = pay_or_undo(ref, shop["id"], branch, version, undo=undo)
         return Response(shop_order_data(order))

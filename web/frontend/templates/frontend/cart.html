@@ -107,6 +107,14 @@
             <p class="cart-total"><span>Total with delivery, paid in cash on delivery</span><strong>${{ delivery.total }}</strong></p>
           </div>
         {% endif %}
+        {# LP-96: cash (as always) or a demo online payment. #}
+        <fieldset class="field payment-choice">
+          <legend>How do you want to pay?</legend>
+          <label class="choice"><input type="radio" name="payment_method" value="CASH"{% if not online_chosen %} checked{% endif %}>
+            Cash, when you get your food</label>
+          <label class="choice"><input type="radio" name="payment_method" value="ONLINE"{% if online_chosen %} checked{% endif %}>
+            Pay online now (demo card, no real money)</label>
+        </fieldset>
         <div class="field">
           <label for="customer-phone">Contact phone (optional)</label>
           <input id="customer-phone" name="customer_phone" type="tel" maxlength="32" autocomplete="tel">

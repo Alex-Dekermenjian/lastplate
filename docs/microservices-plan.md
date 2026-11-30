@@ -128,6 +128,22 @@ lastplate/
   Existing Compose volumes get the new database from the one-shot
   `db-setup` service (`docker/postgres/ensure-databases.sh`), never by
   deleting the volume.
+- **Payment (LP-96).** A sixth domain service, `services/payment` (port 8005,
+  database `lastplate_payment`), simulating a payment provider: no real
+  provider, no real money. It owns payments (order `reservation_ref`,
+  amount, currency, last 4 digits, status, transaction id, times) and never
+  stores or logs the full card number or the CVC. Only Reservations calls it
+  (`/internal/payments`, `/internal/payments/{ref}/refund`, key
+  `RESERVATIONS_TO_PAYMENT_KEY`). Checkout takes `payment_method` (CASH by
+  default, exactly as before, or ONLINE). Pay online orders wait in
+  `PAYMENT_PENDING` with the stock held; `POST /api/reservations/{ref}/pay`
+  calls Payment synchronously (5 s timeout, LP-89 circuit breaker): success
+  → Reserved and Paid online; declined or insufficient funds → Cancelled and
+  the stock released; timeout or Payment down → the same, nothing confirmed,
+  and a refund is asked for in case the charge happened. Cancelling a
+  paid-online order refunds it synchronously after the commit (timer
+  retries). PaymentSucceeded / PaymentFailed / PaymentRefunded go through the
+  LP-90 outbox only after Payment decided, each with one notification.
 - **Delivery tracking (LP-95).** The restaurant moves a delivery Accepted →
   Preparing → Out for delivery (courier name and phone) → Delivered through
   `POST /api/shop/reservations/{ref}/delivery-step`. Under the order lock,

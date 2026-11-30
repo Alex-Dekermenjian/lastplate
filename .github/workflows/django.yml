@@ -34,6 +34,10 @@ jobs:
           - service: delivery
             path: services/delivery
             static: true
+          # LP-96
+          - service: payment
+            path: services/payment
+            static: true
     # Each job gets its own PostgreSQL with only this service's database.
     services:
       postgres:
@@ -165,6 +169,8 @@ jobs:
             context: web
           - image: delivery
             context: services/delivery
+          - image: payment
+            context: services/payment
     steps:
       - name: Check out source
         uses: actions/checkout@v7

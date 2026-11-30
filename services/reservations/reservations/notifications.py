@@ -97,6 +97,30 @@ def on_delivery_step(order, step, moment):
     return notify(order, kind, delivery_step_message(order, step), moment)
 
 
+# LP-96: one notification for each payment outcome.
+PAYMENT_KINDS = {"SUCCEEDED": NotificationKind.PAYMENT_SUCCEEDED, "FAILED": NotificationKind.PAYMENT_FAILED,
+                 "REFUNDED": NotificationKind.PAYMENT_REFUNDED}
+
+
+def payment_message(order, outcome):
+    total = f"${order.total_cash}"
+    if outcome == "SUCCEEDED":
+        return f"You paid {total} online for {_order_text(order)}."
+    if outcome == "REFUNDED":
+        return f"{total} was refunded for {_order_text(order)}."
+    reason = order.payment_failure or "the payment did not go through"
+    return f"Your payment for {_order_text(order)} did not go through ({reason}). Nothing was charged."
+
+
+def on_payment(order, outcome, moment):
+    """Inside the transaction that recorded the outcome, and again by the
+    LP-90 consumer: one row per order and outcome."""
+    kind = PAYMENT_KINDS.get(outcome)
+    if kind is None:
+        return False
+    return notify(order, kind, payment_message(order, outcome), moment)
+
+
 def remind_orders_close_to_deadline(now=None, limit=50):
     """The "10 minutes left" reminder: Reserved orders whose pick_up_by is
     within REMINDER_MINUTES and still in the future, once per order. Returns

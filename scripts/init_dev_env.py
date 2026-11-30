@@ -26,6 +26,8 @@ SERVICES = {
     "web": ROOT / "web",
     # LP-94
     "delivery": ROOT / "services" / "delivery",
+    # LP-96
+    "payment": ROOT / "services" / "payment",
 }
 POSTGRES_HOST_PORT = "55432"
 KEY_DIR = ROOT / ".keys"
@@ -38,6 +40,8 @@ SERVICE_KEY_SETTINGS = {
     "RESERVATIONS_TO_MARKETPLACE_KEY": lambda: secrets.token_urlsafe(32),
     # LP-94: the key Reservations sends to Delivery's internal job API.
     "RESERVATIONS_TO_DELIVERY_KEY": lambda: secrets.token_urlsafe(32),
+    # LP-96: the key Reservations sends to Payment's internal API.
+    "RESERVATIONS_TO_PAYMENT_KEY": lambda: secrets.token_urlsafe(32),
 }
 # Which service .env gets which compose.env value, under which name.
 SERVICE_ENV_KEYS = {
@@ -45,8 +49,11 @@ SERVICE_ENV_KEYS = {
     # LP-19: Reservations sends the same key when it calls Marketplace.
     "reservations": {"MARKETPLACE_SERVICE_KEY": "RESERVATIONS_TO_MARKETPLACE_KEY",
                      # LP-94: and this one when it calls Delivery.
-                     "DELIVERY_SERVICE_KEY": "RESERVATIONS_TO_DELIVERY_KEY"},
+                     "DELIVERY_SERVICE_KEY": "RESERVATIONS_TO_DELIVERY_KEY",
+                     # LP-96: and this one when it calls Payment.
+                     "PAYMENT_SERVICE_KEY": "RESERVATIONS_TO_PAYMENT_KEY"},
     "delivery": {"RESERVATIONS_SERVICE_KEY": "RESERVATIONS_TO_DELIVERY_KEY"},
+    "payment": {"RESERVATIONS_SERVICE_KEY": "RESERVATIONS_TO_PAYMENT_KEY"},
 }
 
 
@@ -145,6 +152,7 @@ def write_service_env(name, folder, values):
         ]
     if name == "reservations":
         lines.append("DELIVERY_SERVICE_URL=http://127.0.0.1:8004")
+        lines.append("PAYMENT_SERVICE_URL=http://127.0.0.1:8005")
     write_new(path, lines)
 
 

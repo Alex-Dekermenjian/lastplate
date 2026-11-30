@@ -81,7 +81,13 @@
     </ul>
     {% if order.is_delivery %}<p class="cart-total"><span>Delivery fee</span><strong>${{ order.delivery_fee }}</strong></p>{% endif %}
     <p class="cart-total"><span>Total</span><strong>${{ order.total }}</strong></p>
-    {% if order.active %}{% if order.is_delivery %}<p class="order-pay">Pay ${{ order.total }} in cash on delivery.</p>{% else %}<p class="order-pay">Pay ${{ order.total }} in cash at pickup.</p>{% endif %}{% endif %}
+    {% if order.paid_online %}
+      {# LP-96 #}
+      <p class="order-pay">{% if order.refunded %}Refunded: ${{ order.total }} went back to your card ending {{ order.card_last4 }}.{% elif order.payment_label == "Refund pending" %}Refund pending for your card ending {{ order.card_last4 }}.{% else %}Paid online with your card ending {{ order.card_last4 }}. Nothing to pay {% if order.is_delivery %}on delivery{% else %}at pickup{% endif %}.{% endif %}</p>
+    {% elif order.awaiting_payment %}
+      <p class="order-pay"><a class="button button--primary button--block" href="{% url 'order-pay' order.ref %}">Pay ${{ order.total }} now</a></p>
+    {% elif order.active %}{% if order.is_delivery %}<p class="order-pay">Pay ${{ order.total }} in cash on delivery.</p>{% else %}<p class="order-pay">Pay ${{ order.total }} in cash at pickup.</p>{% endif %}{% endif %}
+    {% if order.payment_failure and not order.paid_online %}<p class="notice notice--error">Payment did not go through: {{ order.payment_failure }}. Nothing was charged.</p>{% endif %}
 
     {% if order.is_delivery %}
     <h2>Delivery</h2>

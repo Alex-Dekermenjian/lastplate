@@ -35,7 +35,7 @@ from django.utils.dateparse import parse_datetime
 
 from . import marketplace_client as market
 from .delivery_jobs import send_job_quietly
-from .models import Actor, DeliveryRequest, Fulfilment, Order, OrderLine, Status, SyncState
+from .models import Actor, DeliveryRequest, Fulfilment, Order, OrderLine, PaymentMethod, Status, SyncState
 from .orders import InvalidStatusChange, LineSnapshot, change_status, create_order
 
 # LP-94: a phone number the driver can call.
@@ -46,11 +46,11 @@ MAX_ACTIVE_ORDERS = 2
 MAX_LINES = 20
 MAX_QUANTITY = 100
 # Orders that count towards MAX_ACTIVE_ORDERS: Reserved, and ones still being placed.
-ACTIVE_STATUSES = (Status.PROCESSING, Status.CONFIRMED)
+ACTIVE_STATUSES = (Status.PROCESSING, Status.PAYMENT_PENDING, Status.CONFIRMED)
 # LP-84: orders that use up a customer's limit on an offer: being placed,
 # Reserved, and Paid (already collected). Cancelled, Expired and Not reserved
 # orders give their units back, so the customer may reserve them again.
-LIMIT_STATUSES = (Status.PROCESSING, Status.CONFIRMED, Status.COLLECTED)
+LIMIT_STATUSES = (Status.PROCESSING, Status.PAYMENT_PENDING, Status.CONFIRMED, Status.COLLECTED)
 
 # What each Marketplace refusal means for the customer.
 REJECT_MESSAGES = {
@@ -190,6 +190,15 @@ def parse_delivery(fulfilment, delivery):
         detail = "Enter a phone number the driver can call."
         raise CheckoutRefused("invalid_delivery", detail, 400, [{"field": "phone", "detail": detail}])
     return details
+
+
+def parse_payment_method(value):
+    """LP-96: CASH (the default, exactly as before) or ONLINE."""
+    if value in (None, "", PaymentMethod.CASH):
+        return PaymentMethod.CASH
+    if value != PaymentMethod.ONLINE:
+        raise CheckoutRefused("invalid_request", "payment_method must be CASH or ONLINE.", 400)
+    return PaymentMethod.ONLINE
 
 
 def _delivery_fee(items, delivery):
@@ -349,25 +358,26 @@ def _same_delivery(order, delivery):
     return saved is not None and all(getattr(saved, name) == delivery[name] for name in DELIVERY_FIELDS)
 
 
-def _same_cart(order, items, delivery=None):
+def _same_cart(order, items, delivery=None, payment_method=None):
     lines = {(line.listing_id, line.quantity) for line in order.lines.all()}
-    return lines == {(item.listing_id, item.quantity) for item in items} and _same_delivery(order, delivery)
+    return (lines == {(item.listing_id, item.quantity) for item in items} and _same_delivery(order, delivery)
+            and order.payment_method == (payment_method or PaymentMethod.CASH))
 
 
-def _existing(customer_user_id, request_key, items, delivery=None):
+def _existing(customer_user_id, request_key, items, delivery=None, payment_method=None):
     order = Order.objects.filter(customer_user_id=customer_user_id, request_key=request_key).first()
-    if order is not None and not _same_cart(order, items, delivery):
+    if order is not None and not _same_cart(order, items, delivery, payment_method):
         raise CheckoutRefused("request_key_reused",
                               "This checkout was already used for a different cart. Please reload your cart.", 409)
     return order
 
 
 def _save_processing_order(customer_user_id, request_key, items, now, customer_first_name="", customer_phone="",
-                           delivery=None, delivery_fee=None):
+                           delivery=None, delivery_fee=None, payment_method=None):
     """Step 2. Returns (order, created)."""
     with transaction.atomic():
         _lock_customer(customer_user_id)
-        existing = _existing(customer_user_id, request_key, items, delivery)
+        existing = _existing(customer_user_id, request_key, items, delivery, payment_method)
         if existing is not None:
             return existing, False
         blocked_until = customer_is_blocked(customer_user_id)
@@ -400,6 +410,8 @@ def _save_processing_order(customer_user_id, request_key, items, now, customer_f
             # LP-94: None for pickup, exactly as before.
             delivery=delivery,
             delivery_fee=delivery_fee or Decimal("0"),
+            # LP-96: CASH unless the customer chose Pay online.
+            payment_method=payment_method,
         )
     return order, True
 
@@ -480,8 +492,11 @@ def _hold_items(order, offers, now):
         # A late answer after the window closed (plan §6, case 1).
         return _give_up(order, held, [{"listing_id": None, "title": "", "code": "pickup_ended",
                                        "detail": "Pickup ended."}], "Pickup ended before confirmation")
+    # LP-96: Pay online waits for the payment with the stock held; cash is
+    # Reserved at once, exactly as before.
+    target = Status.PAYMENT_PENDING if order.payment_method == PaymentMethod.ONLINE else Status.CONFIRMED
     try:
-        return change_status(order, Status.CONFIRMED, actor=Actor.SYSTEM, sync_state=SyncState.SYNCED,
+        return change_status(order, target, actor=Actor.SYSTEM, sync_state=SyncState.SYNCED,
                              reason="Stock held", expected_status=Status.PROCESSING)
     except InvalidStatusChange:
         # A parallel retry of the same checkout got there first.
@@ -489,7 +504,7 @@ def _hold_items(order, offers, now):
 
 
 def place_order(customer_user_id, request_key, lines, now=None, customer_first_name="", customer_phone="",
-                fulfilment=None, delivery=None):
+                fulfilment=None, delivery=None, payment_method=None):
     """Place (or continue) one checkout. Returns CheckoutResult; raises
     CheckoutRefused (nothing reserved) or TryAgain (outcome unknown).
 
@@ -497,14 +512,14 @@ def place_order(customer_user_id, request_key, lines, now=None, customer_first_n
     delivery order; once it is Reserved, its job is sent to Delivery
     (delivery_jobs), which never decides whether the order is placed."""
     result = _place_order(customer_user_id, request_key, lines, now, customer_first_name, customer_phone,
-                          fulfilment, delivery)
+                          fulfilment, delivery, payment_method)
     if result.order.is_delivery:
         send_job_quietly(result.order)
     return result
 
 
 def _place_order(customer_user_id, request_key, lines, now, customer_first_name, customer_phone,
-                 fulfilment, delivery):
+                 fulfilment, delivery, payment_method=None):
     request_key = (request_key or "").strip()
     try:
         request_key = str(uuid.UUID(request_key))
@@ -512,10 +527,11 @@ def _place_order(customer_user_id, request_key, lines, now, customer_first_name,
         raise CheckoutRefused("invalid_request", "request_key must be a UUID.", 400) from None
     items = parse_items(lines)
     delivery = parse_delivery(fulfilment, delivery)
+    payment_method = parse_payment_method(payment_method)
     now = now or timezone.now()
 
     # A retry of a checkout that already finished or is in progress.
-    existing = _existing(customer_user_id, request_key, items, delivery)
+    existing = _existing(customer_user_id, request_key, items, delivery, payment_method)
     if existing is not None and existing.status != Status.PROCESSING:
         return _finished(existing)
 
@@ -523,10 +539,10 @@ def _place_order(customer_user_id, request_key, lines, now, customer_first_name,
         fee = _recheck(items, now, customer_user_id, delivery)
         try:
             order, created = _save_processing_order(customer_user_id, request_key, items, now, customer_first_name,
-                                                    customer_phone, delivery, fee)
+                                                    customer_phone, delivery, fee, payment_method)
         except IntegrityError:
             # The same checkout was saved a moment ago by a parallel request.
-            order, created = _existing(customer_user_id, request_key, items, delivery), False
+            order, created = _existing(customer_user_id, request_key, items, delivery, payment_method), False
             if order is None:
                 raise
         if not created and order.status != Status.PROCESSING:
@@ -544,7 +560,7 @@ def _place_order(customer_user_id, request_key, lines, now, customer_first_name,
         offers = _revisions_for_retry(order, offers)
 
     order = _hold_items(order, offers, now)
-    if order.status == Status.CONFIRMED:
+    if order.status in (Status.CONFIRMED, Status.PAYMENT_PENDING):
         return CheckoutResult(order, created)
     return _finished(order)
 
@@ -559,7 +575,7 @@ def _revisions_for_retry(order, offers):
 
 
 def _finished(order):
-    if order.status == Status.CONFIRMED:
+    if order.status in (Status.CONFIRMED, Status.PAYMENT_PENDING):
         return CheckoutResult(order, False)
     if order.status == Status.PROCESSING:
         raise TryAgain("We couldn't confirm your order yet. Please press Reserve again.", order)

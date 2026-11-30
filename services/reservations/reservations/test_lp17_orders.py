@@ -136,8 +136,10 @@ class FourVisibleStatusesTests(TestCase):
     (with who cancelled) and Expired."""
 
     def test_internal_statuses_follow_the_plan(self):
+        # LP-96 adds PAYMENT_PENDING (Pay online: stock held while paying).
         self.assertEqual(set(Status.values),
-                         {"PROCESSING", "CONFIRMED", "NOT_RESERVED", "CANCELLED", "COLLECTED", "EXPIRED"})
+                         {"PROCESSING", "PAYMENT_PENDING", "CONFIRMED", "NOT_RESERVED", "CANCELLED", "COLLECTED",
+                          "EXPIRED"})
         self.assertEqual(set(SyncState.values), {"ALLOCATE_PENDING", "RELEASE_PENDING", "CONSUME_PENDING",
                                                  "SHOP_CANCEL_PENDING", "SYNCED", "NEEDS_ATTENTION"})
 

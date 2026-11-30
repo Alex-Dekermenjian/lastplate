@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block title %}Demo payment — LastPlate{% endblock %}
+
+{% block content %}
+<section class="card card--wide">
+  {% if not_found %}
+    <h1>We can't find this order</h1>
+    <a class="button button--primary button--block" href="{% url 'my-orders' %}">See my orders</a>
+  {% elif unavailable %}
+    <h1>Payment</h1>
+    <p class="notice notice--warning" role="alert">{{ unavailable }}</p>
+    <a class="button button--secondary button--block" href="{{ request.path }}">Try again</a>
+  {% else %}
+    {# LP-96: a simulated payment. No real card is charged and no money moves. #}
+    <p class="notice notice--warning demo-payment" role="note"><strong>Demo payment - no real card is charged</strong></p>
+    <h1>Pay ${{ order.total }}</h1>
+    <p class="muted">{{ order.place.name|default:"Restaurant" }}{% if order.place.branch %} · {{ order.place.branch }}{% endif %} · {{ order.items_summary }}{% if order.is_delivery %} · incl. ${{ order.delivery_fee }} delivery{% endif %}</p>
+    <p class="help">Your food is held for you while you pay.</p>
+
+    {% if error %}<p class="notice notice--error" role="alert">{{ error }}</p>{% endif %}
+
+    <form method="post" autocomplete="off">
+      {% csrf_token %}
+      <div class="field">
+        <label for="card-number">Card number</label>
+        <input id="card-number" name="card_number" inputmode="numeric" maxlength="23" required placeholder="4242 4242 4242 4242">
+      </div>
+      <div class="field">
+        <label for="card-expiry">Expiry (MM/YY)</label>
+        <input id="card-expiry" name="card_expiry" maxlength="5" required placeholder="12/30">
+      </div>
+      <div class="field">
+        <label for="card-cvc">CVC</label>
+        <input id="card-cvc" name="card_cvc" inputmode="numeric" maxlength="4" required placeholder="123">
+      </div>
+      <button class="button button--primary button--block" type="submit">Pay ${{ order.total }}</button>
+    </form>
+
+    <aside class="notice notice--info test-cards" aria-label="Test cards">
+      <p><strong>Test cards</strong> (any future expiry, any CVC)</p>
+      <ul>
+        {% for number, result in test_cards %}<li><code>{{ number }}</code>: {{ result }}</li>{% endfor %}
+      </ul>
+    </aside>
+
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="cash">
+      <button class="link-button" type="submit">Pay cash instead</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

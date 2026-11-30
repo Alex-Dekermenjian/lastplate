@@ -44,7 +44,7 @@ from . import events
 from . import marketplace_client as market
 from .checkout import item_ref
 from .collection import UNDO_WINDOW, claim_consumption
-from . import delivery_jobs
+from . import delivery_jobs, payment_flow
 from .models import Actor, Fulfilment, Order, Status, SyncState
 from .notifications import remind_orders_close_to_deadline
 from .orders import InvalidStatusChange, change_status
@@ -177,7 +177,10 @@ def run_timers(now=None):
              # LP-90: events that could not be sent when the order changed.
              ("events_published", events.publish_pending),
              # LP-94: delivery jobs (and their cancellations) Delivery has not confirmed yet.
-             ("delivery_jobs_synced", delivery_jobs.sync_pending))
+             ("delivery_jobs_synced", delivery_jobs.sync_pending),
+             # LP-96: Pay online orders left unpaid, and refunds Payment missed.
+             ("unpaid_cancelled", lambda: payment_flow.cancel_unpaid_orders(now)),
+             ("refunds_retried", payment_flow.retry_refunds))
     counts = {}
     for name, step in steps:
         try:

@@ -24,12 +24,14 @@ flowchart LR
     W -- "HTTP + user JWT<br/>tracking (read)" --> DL["Delivery<br/>delivery jobs, steps, courier"]
     RS -- "HTTP + service key<br/>/internal/allocations" --> MP
     RS -- "HTTP + service key<br/>/internal/jobs" --> DL
+    RS -- "HTTP + service key, sync<br/>/internal/payments (charge, refund)" --> PY["Payment (demo)<br/>payments, last 4 digits only"]
 
     AC --- ADB[(lastplate_accounts)]
     MP --- MDB[(lastplate_marketplace)]
     RS --- RDB[(lastplate_reservations)]
     W --- WDB[(lastplate_web<br/>sessions)]
     DL --- DDB[(lastplate_delivery)]
+    PY --- PDB[(lastplate_payment)]
 
     MP -. "cache-aside 30-60 s" .-> RC[(Redis db 0<br/>page cache)]
     RS -. "outbox, then XADD<br/>after commit" .-> RST[(Redis db 1<br/>order-events stream)]
@@ -59,6 +61,7 @@ asynchronous: nobody waits for them.
 | Catalogue and stock | **Marketplace** (`services/marketplace`) | `Shop` (approval, suspension), `Branch` (with delivery on/off, fee and areas, LP-94), `Listing` (offer), `StockAdjustment`, `Allocation`, `PhotoPeek`, `Favourite` |
 | Ordering | **Reservations** (`services/reservations`) | `Order` (with `fulfilment`, the delivery fee snapshot and the delivery step), `OrderLine` (snapshot of the offer), `OrderEvent` (history), `DeliveryRequest` (what to send to Delivery), `Notification`, `StrikeRemoval`, `CustomerBlock`, `OutboxEvent`, `ProcessedEvent` |
 | Delivery (LP-94) | **Delivery** (`services/delivery`) | `DeliveryJob`: the order's `reservation_ref`, address, area, phone, notes, fee, status (Waiting, Accepted, Preparing, Out for delivery, Delivered, Cancelled), courier name and phone, the time of each step |
+| Payment (LP-96) | **Payment** (`services/payment`), a demo provider: no real cards, no real money | `Payment`: the order's `reservation_ref`, amount, currency, the card's last 4 digits, status (Paid, Card declined, Failed, Refunded), transaction id, times. Never the full card number or the CVC |
 | Presentation | **Web** (`web/`) | Django sessions only (`lastplate_web`); no business tables |
 
 - Each service is its own Django + DRF project with its own settings,
@@ -104,10 +107,12 @@ falling over). §8 lists what this costs.
 | Reservations → Marketplace `/internal/allocations…` | sync HTTP, `X-Service-Name` + `X-Service-Key`, 3 s timeout | Checkout must know if stock was held |
 | Reservations → Delivery `/internal/jobs…` (LP-94/95) | sync HTTP, `X-Service-Name` + `X-Service-Key`, 3 s timeout, LP-89 circuit breaker | Create the job after the order is Reserved, cancel it with the order, and move it one step (the restaurant waits for the answer) |
 | Web → Delivery `/api/deliveries/{ref}` (LP-95) | sync HTTP, customer JWT | The order page's timeline, refreshed every 5 seconds by the browser |
+| Reservations → Payment `/internal/payments…` (LP-96) | sync HTTP, service key, 5 s timeout, LP-89 circuit breaker | The customer waits for the payment's answer on the same request; refunds too |
 | Marketplace / Reservations / Delivery verify JWTs | no call: RS256 public key, offline | Accounts is not on every request's path |
 | Timers (`run_timers`, every 60 s) | async, scheduled | Expiry, consuming Paid orders after the 10-minute undo window, retrying unanswered releases, resolving orders stuck in Processing for 2 minutes, re-sending unpublished events |
 | Order events (LP-90, on `main`) | async, Redis Stream | Others can react to OrderPlaced / Cancelled / Paid / Expired without Reservations waiting for them |
 | Delivery events (LP-95) | async, the same outbox and stream | DeliveryAccepted / DeliveryPreparing / DeliveryOutForDelivery / DeliveryDelivered; IDs and the step only, never the address, phone or courier |
+| Payment events (LP-96) | async, the same outbox and stream, only after Payment decided | PaymentSucceeded / PaymentFailed / PaymentRefunded; they only make sure the notification exists and never decide whether a payment succeeded |
 | Cache invalidation (LP-86, on `main`) | after commit, in-process | Changed offers show up at once |
 
 ## 5. The reserve and cancel Saga
@@ -179,6 +184,43 @@ steps, coordinated by Reservations (`checkout.py`, `delivery_jobs.py`,
 A delivery order never expires for a missed pickup time (so it never gives a
 strike) and its pickup code cannot be used to mark it Paid.
 
+### The payment saga (LP-96)
+
+Cash is exactly as before. Pay online adds the Payment service (a demo
+provider) and these steps, coordinated by Reservations (`payment_flow.py`):
+
+1. **Reserve.** The customer chooses Pay online in the cart and presses
+   Reserve. Stock is held exactly as for cash, but the order becomes
+   `PAYMENT_PENDING` ("Awaiting payment") instead of Reserved.
+2. **Pay (synchronous).** On the page "Demo payment - no real card is
+   charged" the customer enters a card and presses Pay. Reservations locks
+   the order and calls Payment over HTTP (5 s timeout, circuit breaker),
+   waiting for the answer before showing the result. Test cards:
+   4242 4242 4242 4242 succeeds, 4000 0000 0000 0002 is declined,
+   4000 0000 0000 9995 has insufficient funds; any other number is refused
+   ("Use a test card") and nothing is charged.
+3. **Succeeded.** The order becomes Reserved and is marked Paid online
+   (transaction id and last 4 digits only). Delivery orders then send their
+   job. The restaurant hands over without asking for cash.
+4. **Declined / insufficient funds (compensation).** The order is cancelled
+   and the held stock released at once; the customer sees the reason and can
+   try again with a new order or pay cash.
+5. **Payment down or timing out.** The outcome is unknown, so nothing is
+   confirmed: the order is cancelled, the stock released, and the customer
+   sees "Payment unavailable, try again or pay cash". A refund is then asked
+   for (and retried by the timer) in case the charge went through after all.
+6. **Refund (compensation).** When a paid-online order is cancelled by the
+   customer or the restaurant, the same transaction marks it for a refund;
+   Payment is called synchronously right after the commit and the order
+   shows "Refunded" (the timer retries if Payment did not answer).
+7. An order left on the payment page for 15 minutes is cancelled by the
+   timer and its food released; nothing was charged.
+
+Charges and refunds are idempotent by the order's `reservation_ref`, so a
+retried request never charges or refunds twice. The full card number and the
+CVC are never stored or logged anywhere; both services keep only the last 4
+digits.
+
 ## 6. Idempotent checkout retries
 
 - The web page puts a `request_key` (UUID) in the Reserve form. Reservations
@@ -213,6 +255,7 @@ strike) and its pickup code cannot be used to mark it Paid.
 | CI | `.github/workflows/django.yml` (`main`): tests per service + Compose smoke check | Every pull request is tested |
 | CD to GHCR | branch `LP-92-cd` | Images published after tests pass on `main` |
 | Delivery service (LP-94/95) | `services/delivery`, own database, CI job and image | Deliveries change and scale apart from ordering; Reservations keeps working when it is down |
+| Payment service (LP-96) | `services/payment`, own database, CI job and image | A separate, small trust boundary for card data (last 4 digits only); cash orders never depend on it |
 | Load testing | Locust, branch `LP-88-load-test` | Measured effect of cache and replicas (`docs/load-test.md`) |
 
 Not used, on purpose: a shared database, two-phase commit, a service mesh, a

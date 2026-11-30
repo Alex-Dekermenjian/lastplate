@@ -48,4 +48,6 @@ urlpatterns = [
     path("reservations/<uuid:ref>", views.reservation_detail, name="reservation-detail"),
     # LP-27: the customer cancels their own Reserved order before pick-up-by.
     path("reservations/<uuid:ref>/cancel", views.reservation_cancel, name="reservation-cancel"),
+    # LP-96: the customer pays a Pay online order (synchronous with Payment).
+    path("reservations/<uuid:ref>/pay", views.reservation_pay, name="reservation-pay"),
 ]

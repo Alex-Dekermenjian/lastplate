@@ -91,6 +91,8 @@ def delivery_controls(order):
         return {"shop_can_cancel": not display["time_passed"], "next_step": None, "next_step_label": ""}
     step = display["delivery_step"]
     following = NEXT_STEP.get(step) if display["active"] else None
+    if following and following[0] == "DELIVERED" and display["paid_online"]:
+        following = ("DELIVERED", "Delivered (paid online)")  # LP-96: no cash to collect
     return {"shop_can_cancel": display["active"] and step in SHOP_MAY_CANCEL,
             "next_step": following[0] if following else None, "next_step_label": following[1] if following else ""}
 

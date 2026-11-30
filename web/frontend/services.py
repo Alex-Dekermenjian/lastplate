@@ -630,12 +630,16 @@ def remove_branch(access, branch_id):
 # LP-19: checkout. The answer can take several Marketplace calls (one per
 # item), so it gets a longer timeout than other calls.
 @sensitive_variables("access", "delivery")
-def create_reservation(access, request_key, lines, customer_phone="", delivery=None):
+def create_reservation(access, request_key, lines, customer_phone="", delivery=None, payment_method=None):
     """LP-94: with `delivery` ({address, area, phone, notes}) the order is
-    delivered; without it the request is exactly the pickup one as before."""
+    delivered; without it the request is exactly the pickup one as before.
+    LP-96: payment_method "ONLINE" makes it a Pay online order; without it,
+    cash, exactly as before."""
     body = {"request_key": request_key, "lines": lines, **({"customer_phone": customer_phone} if customer_phone else {})}
     if delivery is not None:
         body.update(fulfilment="DELIVERY", delivery=delivery)
+    if payment_method == "ONLINE":
+        body["payment_method"] = "ONLINE"
     return _call("reservations", "POST", "/api/reservations", body,
                  token=access, timeout=settings.CHECKOUT_TIMEOUT_SECONDS)
 
@@ -715,6 +719,14 @@ def shop_cancel_order(access, reservation_ref, reason):
 def shop_cancel_all(access, branch_id, reason):
     return _call("reservations", "POST", "/api/shop/reservations/cancel-all",
                  {"branch_id": branch_id, "reason": reason}, token=access)
+
+
+# LP-96: pay a Pay online order. Synchronous: Reservations answers once the
+# Payment service has. The card goes only in this request body.
+@sensitive_variables("access", "card")
+def pay_order(access, reservation_ref, card):
+    return _call("reservations", "POST", f"/api/reservations/{reservation_ref}/pay", {"card": card},
+                 token=access, timeout=settings.CHECKOUT_TIMEOUT_SECONDS)
 
 
 # LP-95: the customer's delivery tracking (Delivery answers only for this

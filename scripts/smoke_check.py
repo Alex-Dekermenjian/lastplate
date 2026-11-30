@@ -28,9 +28,10 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / "compose.env"
-PORTS = {"accounts": 8001, "marketplace": 8002, "reservations": 8003, "web": 8000, "delivery": 8004}
-# LP-94: Delivery is a domain service with its own database too.
-DOMAIN_SERVICES = ("accounts", "marketplace", "reservations", "delivery")
+PORTS = {"accounts": 8001, "marketplace": 8002, "reservations": 8003, "web": 8000, "delivery": 8004,
+         "payment": 8005}
+# LP-94/LP-96: Delivery and Payment are domain services with their own databases too.
+DOMAIN_SERVICES = ("accounts", "marketplace", "reservations", "delivery", "payment")
 # The services the web status page checks over their health APIs.
 WEB_CHECKS = ("accounts", "marketplace", "reservations", "delivery")  # LP-95: web reads tracking
 

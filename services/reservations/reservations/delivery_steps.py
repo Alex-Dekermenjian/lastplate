@@ -33,6 +33,7 @@ REFUSED_BY_STATUS = {
     Status.CANCELLED: ("already_cancelled", "This order is cancelled."),
     Status.COLLECTED: ("already_paid", "This order was already delivered and paid."),
     Status.EXPIRED: ("expired", "This order has expired."),
+    Status.PAYMENT_PENDING: ("awaiting_payment", "This order is not paid yet."),
 }
 UNAVAILABLE = "We can't reach the delivery service right now. Please try again."
 
@@ -99,5 +100,6 @@ def advance(ref, shop, step, courier_name="", courier_phone="", now=None):
         events.record_delivery_step(order, step, moment)
         if step == DeliveryStep.DELIVERED:
             order = change_status(order, Status.COLLECTED, actor=Actor.SHOP, sync_state=SyncState.CONSUME_PENDING,
-                                  expected_status=Status.CONFIRMED, now=moment, reason="Delivered, cash received")
+                                  expected_status=Status.CONFIRMED, now=moment,
+                                  reason="Delivered" if order.paid_online_at else "Delivered, cash received")
     return order
