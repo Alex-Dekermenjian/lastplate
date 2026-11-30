@@ -145,6 +145,23 @@ MARKETPLACE_SERVICE_KEY = os.environ.get("MARKETPLACE_SERVICE_KEY", "").strip()
 # Short, so a slow Marketplace gives "Try again" quickly (plan §6, step 3).
 MARKETPLACE_TIMEOUT_SECONDS = float(os.environ.get("MARKETPLACE_TIMEOUT_SECONDS", "3"))
 
+# LP-94: the Delivery service's job API and the key it expects from
+# "reservations" (compose.env / .env, never Git). If Delivery is down or
+# slow the order is still placed; the timer sends the job later.
+DELIVERY_SERVICE_URL = os.environ.get("DELIVERY_SERVICE_URL", "http://127.0.0.1:8004").rstrip("/")
+DELIVERY_SERVICE_KEY = os.environ.get("DELIVERY_SERVICE_KEY", "").strip()
+DELIVERY_TIMEOUT_SECONDS = float(os.environ.get("DELIVERY_TIMEOUT_SECONDS", "3"))
+
+# LP-96: the demo Payment service and the key it expects from "reservations"
+# (compose.env / .env, never Git). Called synchronously when the customer
+# presses Pay, and for refunds; a timeout confirms nothing.
+PAYMENT_SERVICE_URL = os.environ.get("PAYMENT_SERVICE_URL", "http://127.0.0.1:8005").rstrip("/")
+PAYMENT_SERVICE_KEY = os.environ.get("PAYMENT_SERVICE_KEY", "").strip()
+PAYMENT_TIMEOUT_SECONDS = float(os.environ.get("PAYMENT_TIMEOUT_SECONDS", "5"))
+# A Pay online order not paid within this many minutes is cancelled and its
+# food released (the customer left the payment page).
+PAYMENT_PENDING_MINUTES = int(os.environ.get("PAYMENT_PENDING_MINUTES", "15"))
+
 
 # Database: this service's own PostgreSQL database and database user.
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases

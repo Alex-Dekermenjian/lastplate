@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .authentication import IsOperator
-from .collection import CollectionRefused, UNDO_WINDOW, can_undo, pay_or_undo
+from .collection import DELIVERY_ORDER, CollectionRefused, UNDO_WINDOW, can_undo, pay_or_undo
 from .marketplace_client import MarketplaceUnavailable, operator_shop
 from .models import Order, PICKUP_CODE_REGEX, Status
 from .timers import expire_due_orders_quietly
@@ -58,6 +58,8 @@ def lookup(request):
         order = scoped.filter(status=Status.CONFIRMED).first() or scoped.filter(status=Status.EXPIRED).first()
         if order is None:
             raise CollectionRefused("not_found", "No order with this code here", 404)
+        if order.is_delivery:
+            raise CollectionRefused("delivery_order", DELIVERY_ORDER)
         if order.status == Status.EXPIRED or timezone.now() >= order.pick_up_by:
             raise CollectionRefused("pickup_expired", "The pickup deadline has passed.",
                                     pick_up_by=order.pick_up_by.isoformat())
@@ -78,7 +80,9 @@ def collect(request, ref, undo=False):
         version = data.get("version")
         if type(version) is not int or not 0 <= version < 2147483647:
             raise CollectionRefused("invalid_request", "A valid payment version is required.", 400)
-        if not undo and data.get("cash_received") is not True:
+        # LP-96: a paid-online order is handed over without asking for cash.
+        paid_online = Order.objects.filter(reservation_ref=ref, paid_online_at__isnull=False).exists()
+        if not undo and data.get("cash_received") is not True and not paid_online:
             raise CollectionRefused("cash_required", "Confirm that the cash was received.", 400)
         order = pay_or_undo(ref, shop["id"], branch, version, undo=undo)
         return Response(shop_order_data(order))

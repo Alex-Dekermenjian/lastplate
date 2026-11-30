@@ -30,13 +30,32 @@ from .authentication import IsCustomer
 from .cancellation import CancelRefused, cancel_by_customer
 from .checkout import CheckoutRefused, TryAgain, place_order
 from .impact import community_this_month, customer_impact
-from .models import Order, Status
+from .models import DeliveryRequest, Order, Status
 from .blocks import active_block
 from .strikes import strike_status
 from .timers import expire_due_orders_quietly
 
 # LP-78: how many orders "My orders" shows.
 MAX_LISTED = 50
+
+
+def delivery_data(order):
+    """LP-94: where a delivery order goes, or None for pickup. The address,
+    phone and notes are shown only while the order is open (Reserved), as
+    for the customer's phone; the area always."""
+    if not order.is_delivery:
+        return None
+    try:
+        request = order.delivery
+    except DeliveryRequest.DoesNotExist:
+        return None
+    open_ = order.status == Status.CONFIRMED
+    return {
+        "area": request.area,
+        "address": request.address if open_ else "",
+        "phone": request.phone if open_ else "",
+        "notes": request.notes if open_ else "",
+    }
 
 
 def order_data(order):
@@ -61,6 +80,21 @@ def order_data(order):
         "branch_name": order.branch_name,
         "pickup_address": order.pickup_address,
         "shop_phone": order.shop_phone,
+        # LP-94: pickup or delivery; total_cash already includes the fee.
+        "fulfilment": order.fulfilment,
+        "delivery_fee": str(order.delivery_fee),
+        "items_total": str(order.items_total),
+        "delivery": delivery_data(order),
+        # LP-95: the delivery's current step (None for pickup).
+        "delivery_step": order.delivery_step or None,
+        "delivery_step_label": order.get_delivery_step_display() if order.delivery_step else "",
+        # LP-96: cash or paid online (last 4 digits only), and any refund.
+        "payment_method": order.payment_method,
+        "paid_online": order.paid_online_at is not None,
+        "card_last4": order.card_last4,
+        "payment_failure": order.payment_failure,
+        "refund_state": order.refund_state or None,
+        "refunded_at": order.refunded_at.isoformat() if order.refunded_at else None,
         "lines": [
             {
                 "listing_id": line.listing_id,
@@ -86,7 +120,8 @@ def reservations(request):
     # LP-25: late orders expire before they are read or counted.
     expire_due_orders_quietly()
     if request.method == "GET":
-        orders = customer_orders(request).prefetch_related("lines").order_by("-created_at", "-id")[:MAX_LISTED]
+        orders = customer_orders(request).select_related("delivery").prefetch_related("lines").order_by(
+            "-created_at", "-id")[:MAX_LISTED]
         # LP-80: the customer's strikes, for the warning banner. LP-60: and
         # whether the admin blocked ordering (until when; the reason stays internal).
         admin = active_block(request.user.id)
@@ -102,7 +137,11 @@ def reservations(request):
         if not isinstance(phone, str) or len(phone) > 32 or any(c not in "+0123456789 ()-" for c in phone):
             return Response({"code": "invalid_request", "detail": "Enter a valid phone number (up to 32 characters)."}, status=400)
         result = place_order(request.user.id, data.get("request_key"), data.get("lines"),
-                             customer_first_name=first, customer_phone=phone.strip())
+                             customer_first_name=first, customer_phone=phone.strip(),
+                             # LP-94: absent means pickup, as always.
+                             fulfilment=data.get("fulfilment"), delivery=data.get("delivery"),
+                             # LP-96: absent means cash, as always.
+                             payment_method=data.get("payment_method"))
     except CheckoutRefused as refused:
         body = {"code": refused.code, "detail": refused.detail}
         if refused.problems:
@@ -140,6 +179,25 @@ def reservation_cancel(request, ref):
     try:
         order = cancel_by_customer(ref, request.user.id)
     except CancelRefused as refused:
+        return Response(refused.body, status=refused.http_status)
+    return Response(order_data(order))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsCustomer])
+def reservation_pay(request, ref):
+    """LP-96: POST /api/reservations/{ref}/pay (customer token)
+    {"card": {"number", "expiry", "cvc"}}. Synchronous: Payment answers
+    before this does. 200 the order, Reserved and Paid online; 400 the card
+    details were refused (nothing charged, try again); 402 payment_declined
+    (the order is cancelled and its food released); 503 payment_unavailable
+    (likewise: nothing is confirmed); 404 / 409 not payable."""
+    from .payment_flow import PayRefused, pay
+
+    data = request.data if isinstance(request.data, dict) else {}
+    try:
+        order = pay(ref, request.user.id, data.get("card"))
+    except PayRefused as refused:
         return Response(refused.body, status=refused.http_status)
     return Response(order_data(order))
 

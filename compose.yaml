@@ -4,7 +4,7 @@
 # repository's private .env:
 #   docker compose --env-file compose.env up -d --build --wait
 #
-# One PostgreSQL server hosts four separate databases, each with its own login
+# One PostgreSQL server hosts six separate databases, each with its own login
 # role. Its data lives in the lastplate-dev_pgdata volume, which is separate from
 # any PostgreSQL installed on your computer. Uploaded photos live in the
 # lastplate-dev_marketplace_media volume. Never add --volumes (-v) to
@@ -37,6 +37,10 @@ services:
       MARKETPLACE_DB_PASSWORD: ${MARKETPLACE_DB_PASSWORD:?missing from compose.env}
       RESERVATIONS_DB_PASSWORD: ${RESERVATIONS_DB_PASSWORD:?missing from compose.env}
       WEB_DB_PASSWORD: ${WEB_DB_PASSWORD:?missing from compose.env}
+      # LP-94: only used when the volume is new (docker/postgres/init).
+      DELIVERY_DB_PASSWORD: ${DELIVERY_DB_PASSWORD:?Run scripts/init_dev_env.py to add it to compose.env}
+      # LP-96
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?Run scripts/init_dev_env.py to add it to compose.env}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -50,6 +54,23 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  # LP-94: creates the databases of services added after the volume was first
+  # set up (docker/postgres/ensure-databases.sh), then stops. A database that
+  # exists is left alone, so this never needs "down -v".
+  db-setup:
+    image: postgres:17
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+      DELIVERY_DB_PASSWORD: ${DELIVERY_DB_PASSWORD}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+    volumes:
+      - ./docker/postgres/ensure-databases.sh:/ensure-databases.sh:ro
+    command: ["sh", "/ensure-databases.sh"]
 
   # LP-86: cache for Marketplace's public browse list and restaurant pages.
   # Memory only (nothing saved to disk): losing it only means a few slower
@@ -178,6 +199,15 @@ services:
       # Optional: without Redis they wait in the outbox table.
       REDIS_URL: redis://redis:6379/1
       DEMO_CLOCK_FILE: /demo-clock/clock.json
+      # LP-94: the Delivery service and the key it expects from Reservations
+      # (compose.env, never Git). Orders work without it: delivery jobs wait
+      # and the timer sends them when Delivery answers.
+      DELIVERY_SERVICE_URL: http://delivery:8000
+      DELIVERY_SERVICE_KEY: ${RESERVATIONS_TO_DELIVERY_KEY:-}
+      # LP-96: the demo Payment service and the key it expects. Called
+      # synchronously when the customer presses Pay (never for cash orders).
+      PAYMENT_SERVICE_URL: http://payment:8000
+      PAYMENT_SERVICE_KEY: ${RESERVATIONS_TO_PAYMENT_KEY:-}
     volumes: &reservations-volumes
       # Only Accounts' public key, read-only, as for Marketplace.
       - type: bind
@@ -220,6 +250,76 @@ services:
     volumes: *reservations-volumes
     command: ["python", "manage.py", "consume_events"]
 
+  # LP-94: delivery jobs (address, fee, status, courier, step times), in its
+  # own database lastplate_delivery. Only Reservations creates and moves jobs.
+  delivery:
+    <<: *service-defaults
+    build: ./services/delivery
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
+    environment:
+      DJANGO_SECRET_KEY: ${DELIVERY_SECRET_KEY:?Run scripts/init_dev_env.py to add it to compose.env}
+      DJANGO_DEBUG: "True"
+      DJANGO_ALLOWED_HOSTS: delivery,127.0.0.1,localhost
+      HEALTH_EXPOSE_DETAILS: "True"
+      DB_NAME: lastplate_delivery
+      DB_USER: lastplate_delivery
+      DB_PASSWORD: ${DELIVERY_DB_PASSWORD}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      JWT_PUBLIC_KEY_FILE: /run/lastplate-keys/jwt-public.pem
+      # The key Reservations must send to /internal/ (compose.env, never Git).
+      RESERVATIONS_SERVICE_KEY: ${RESERVATIONS_TO_DELIVERY_KEY:-}
+      DEMO_CLOCK_FILE: /demo-clock/clock.json
+    volumes:
+      # Only Accounts' public key, read-only, as for Marketplace.
+      - type: bind
+        source: ./.keys/jwt-public.pem
+        target: /run/lastplate-keys/jwt-public.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./.demo-clock
+        target: /demo-clock
+        read_only: true
+    ports:
+      - "127.0.0.1:8004:8000"
+
+  # LP-96: a demo payment provider (no real cards, no real money), in its own
+  # database lastplate_payment. Only Reservations calls it. It stores the
+  # card's last 4 digits only.
+  payment:
+    <<: *service-defaults
+    build: ./services/payment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
+    environment:
+      DJANGO_SECRET_KEY: ${PAYMENT_SECRET_KEY:?Run scripts/init_dev_env.py to add it to compose.env}
+      DJANGO_DEBUG: "True"
+      DJANGO_ALLOWED_HOSTS: payment,127.0.0.1,localhost
+      HEALTH_EXPOSE_DETAILS: "True"
+      DB_NAME: lastplate_payment
+      DB_USER: lastplate_payment
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      RESERVATIONS_SERVICE_KEY: ${RESERVATIONS_TO_PAYMENT_KEY:-}
+      DEMO_CLOCK_FILE: /demo-clock/clock.json
+    volumes:
+      - type: bind
+        source: ./.demo-clock
+        target: /demo-clock
+        read_only: true
+    ports:
+      - "127.0.0.1:8005:8000"
+
   web:
     <<: *service-defaults
     build: ./web
@@ -237,6 +337,8 @@ services:
       # LP-87: through NGINX, which spreads calls over the replicas.
       MARKETPLACE_SERVICE_URL: http://marketplace-lb:8000
       RESERVATIONS_SERVICE_URL: http://reservations:8000
+      # LP-95: the customer's delivery tracking.
+      DELIVERY_SERVICE_URL: http://delivery:8000
       # Where the visitor's browser reaches Marketplace's Django admin (the staff
       # backup). Photos do not use it: web serves them at /media/ (LP-46).
       MARKETPLACE_PUBLIC_URL: http://127.0.0.1:8002

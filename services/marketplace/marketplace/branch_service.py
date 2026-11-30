@@ -101,17 +101,58 @@ def sync_main_from_shop(shop):
     return main
 
 
-def add_branch(shop, name, address, area, closing_time=None):
+# LP-94: delivery settings of a branch.
+DELIVERY_FIELDS = ("delivery_enabled", "delivery_fee", "delivery_areas")
+DELIVERY_NEEDS_FEE = "Set a delivery fee (it can be 0) to turn delivery on."
+DELIVERY_NEEDS_AREAS = "Choose at least one area you deliver to."
+
+
+def clean_areas(areas):
+    """The delivery areas, trimmed, without repeats (case-insensitive), in order."""
+    seen, cleaned = set(), []
+    for area in areas or []:
+        name = str(area).strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            cleaned.append(name)
+    return cleaned
+
+
+def _apply_delivery(branch, changes):
+    """Set the delivery fields that were sent, then check they fit together."""
+    if "delivery_enabled" in changes:
+        branch.delivery_enabled = bool(changes["delivery_enabled"])
+    if "delivery_fee" in changes:
+        branch.delivery_fee = changes["delivery_fee"]
+    if "delivery_areas" in changes:
+        branch.delivery_areas = clean_areas(changes["delivery_areas"])
+    if branch.delivery_enabled:
+        if branch.delivery_fee is None:
+            raise BranchError({"delivery_fee": DELIVERY_NEEDS_FEE})
+        if not branch.delivery_areas:
+            raise BranchError({"delivery_areas": DELIVERY_NEEDS_AREAS})
+
+
+def delivers_to(branch, area):
+    """LP-94: True when this branch delivers to the area (case-insensitive)."""
+    wanted = (area or "").strip().lower()
+    return bool(branch is not None and branch.delivery_enabled and wanted
+                and wanted in {name.lower() for name in branch.delivery_areas or []})
+
+
+def add_branch(shop, name, address, area, closing_time=None, **delivery):
     with transaction.atomic():
         shop = _lock(shop)
         if active_branches(shop).count() >= MAX_BRANCHES:
             raise BranchError({"detail": TOO_MANY})
         _check_name(shop, name)
         position = (Branch.objects.filter(shop=shop).aggregate(top=Max("position"))["top"] or 0) + 1
-        branch = Branch.objects.create(
+        branch = Branch(
             shop=shop, name=name.strip(), address=address.strip(), area=area.strip(), position=position,
             closing_time=closing_time,
         )
+        _apply_delivery(branch, {key: value for key, value in delivery.items() if key in DELIVERY_FIELDS})
+        branch.save()
         _sync_shop_from_main(shop)
         return branch
 
@@ -128,6 +169,7 @@ def update_branch(branch, **changes):
         # LP-29: a time, or None to clear it.
         if "closing_time" in changes:
             branch.closing_time = changes["closing_time"]
+        _apply_delivery(branch, changes)
         branch.save()
         if "address" in changes:
             _update_drafts(branch)

@@ -24,6 +24,9 @@ from .models import (
     PICKUP_CODE_LENGTH,
     Actor,
     CancelledBy,
+    DeliveryRequest,
+    DeliveryStep,
+    Fulfilment,
     Order,
     OrderEvent,
     OrderLine,
@@ -34,7 +37,10 @@ BEIRUT = ZoneInfo("Asia/Beirut")
 
 # Allowed ordinary moves (§6). LP-24 adds an explicit guarded Paid undo below.
 ALLOWED_CHANGES = {
-    Status.PROCESSING: {Status.CONFIRMED, Status.NOT_RESERVED, Status.CANCELLED, Status.EXPIRED},
+    Status.PROCESSING: {Status.CONFIRMED, Status.NOT_RESERVED, Status.CANCELLED, Status.EXPIRED,
+                        Status.PAYMENT_PENDING},
+    # LP-96: paid (Reserved) or not (Cancelled, the stock released).
+    Status.PAYMENT_PENDING: {Status.CONFIRMED, Status.CANCELLED},
     Status.CONFIRMED: {Status.CANCELLED, Status.COLLECTED, Status.EXPIRED},
 }
 # Who may cancel, and which cancelled_by value that records.
@@ -99,11 +105,17 @@ def _place_fields(place):
     return {name: str(place.get(name) or "").strip()[:size] for name, size in PLACE_FIELDS.items()}
 
 
-def create_order(*, customer_user_id, shop_id, branch_id, request_key, lines, now=None, place=None, customer_first_name="", customer_phone=""):
+def create_order(*, customer_user_id, shop_id, branch_id, request_key, lines, now=None, place=None, customer_first_name="", customer_phone="",
+                 delivery=None, delivery_fee=Decimal("0"), payment_method=None):
     """Store a new PROCESSING order with its item copies and first history row.
 
     LP-78: `place` (shop_name, branch_name, pickup_address, shop_phone) is
     saved with the order, so later changes in Marketplace never rewrite it.
+
+    LP-94: `delivery` ({"address", "area", "phone", "notes"}) makes it a
+    delivery order: its DeliveryRequest is saved in the same transaction, and
+    delivery_fee (from Marketplace) is added to the total, once. Without it
+    the order is a pickup order exactly as before.
 
     Contacting Marketplace for stock is the next step (LP-19/LP-20); this only
     stores the row that must exist before that call (§6, step 2).
@@ -114,9 +126,12 @@ def create_order(*, customer_user_id, shop_id, branch_id, request_key, lines, no
     for line in lines:
         if timezone.is_naive(line.pickup_start) or timezone.is_naive(line.pickup_end):
             raise ValueError("Pickup times must be timezone-aware.")
+    fee = Decimal(str(delivery_fee)).quantize(Decimal("0.01")) if delivery is not None else Decimal("0.00")
+    if fee < 0:
+        raise ValueError("A delivery fee cannot be negative.")
 
     created_at = now or timezone.now()
-    total = sum((Decimal(line.unit_price) * line.quantity for line in lines), Decimal("0"))
+    total = sum((Decimal(line.unit_price) * line.quantity for line in lines), Decimal("0")) + fee
 
     for _ in range(PICKUP_CODE_ATTEMPTS):
         code = new_pickup_code()
@@ -136,7 +151,17 @@ def create_order(*, customer_user_id, shop_id, branch_id, request_key, lines, no
                     created_at=created_at,
                     pick_up_by=pick_up_by(created_at, lines),
                     **_place_fields(place),
+                    fulfilment=Fulfilment.DELIVERY if delivery is not None else Fulfilment.PICKUP,
+                    delivery_fee=fee,
+                    # LP-95: a delivery starts waiting for the restaurant.
+                    delivery_step=DeliveryStep.REQUESTED if delivery is not None else "",
+                    # LP-96: cash unless the customer chose Pay online.
+                    payment_method=payment_method or "CASH",
                 )
+                if delivery is not None:
+                    DeliveryRequest.objects.create(
+                        order=order, created_at=created_at,
+                        **{name: delivery.get(name, "") for name in ("address", "area", "phone", "notes")})
                 OrderLine.objects.bulk_create(
                     OrderLine(
                         order=order,
@@ -219,6 +244,16 @@ def change_status(order, to_status, *, actor, reason="", sync_state=None, expect
         notifications.on_status_change(locked, from_status, to_status, actor, reason, moment)
         # LP-90: the order event, in the same transaction; sent after commit.
         events.record(locked, from_status, to_status, actor, reason, moment)
+        # LP-94: a cancelled delivery order's job is cancelled too (after commit;
+        # the timer retries until Delivery agrees). Pickup orders have none.
+        if to_status == Status.CANCELLED and locked.is_delivery:
+            from .delivery_jobs import request_cancel
+            request_cancel(locked, moment)
+        # LP-96: a cancelled order that was paid online is refunded right
+        # after the commit (compensation); the timer retries if needed.
+        if to_status == Status.CANCELLED and locked.paid_online_at is not None:
+            from .payment_flow import request_refund
+            request_refund(locked, moment)
     return locked
 
 

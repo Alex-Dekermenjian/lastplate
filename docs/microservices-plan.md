@@ -105,13 +105,70 @@ lastplate/
   502/503/504), with exponential backoff and jitter. Timeouts are unchanged
   and never retried. Settings: `CIRCUIT_*`, `RETRY_*`, `RESILIENCE_ENABLED`.
 
+- **Delivery (LP-94).** A fifth domain service, `services/delivery` (port
+  8004, database `lastplate_delivery`). It owns delivery jobs: the order's
+  `reservation_ref` (`order_ref`), address, area, phone, notes, fee, status,
+  courier name and phone, and the time of each step. Only Reservations
+  creates and cancels jobs, through `/internal/jobs` with its own service key
+  (`RESERVATIONS_TO_DELIVERY_KEY`). Each branch's delivery settings (on/off,
+  fee, areas from the website's Lebanon list) live in Marketplace on the
+  Branch and travel with every public offer (`delivery`). Checkout takes the
+  fee and areas from there, never from the browser; an area the branch does
+  not serve is refused (`area_not_served`) before anything is saved.
+  Reservations stores `Order.fulfilment` (PICKUP by default, exactly as
+  before), the fee snapshot (`delivery_fee`, included once in `total_cash`)
+  and a `DeliveryRequest` (what to send). Once the order is Reserved it
+  asks Delivery for the job, synchronously with a 3-second timeout and the
+  LP-89 circuit breaker; if Delivery is down the order stays Reserved and
+  the timer (`run_timers`, step `delivery_jobs_synced`) sends the job until
+  Delivery answers. Creating is idempotent by `order_ref`. Cancelling the
+  order (anyone) marks the job for cancellation in the same transaction;
+  it is sent after the commit and retried the same way. Delivery orders
+  never expire for a missed pickup time and get no pickup reminder.
+  Existing Compose volumes get the new database from the one-shot
+  `db-setup` service (`docker/postgres/ensure-databases.sh`), never by
+  deleting the volume.
+- **Payment (LP-96).** A sixth domain service, `services/payment` (port 8005,
+  database `lastplate_payment`), simulating a payment provider: no real
+  provider, no real money. It owns payments (order `reservation_ref`,
+  amount, currency, last 4 digits, status, transaction id, times) and never
+  stores or logs the full card number or the CVC. Only Reservations calls it
+  (`/internal/payments`, `/internal/payments/{ref}/refund`, key
+  `RESERVATIONS_TO_PAYMENT_KEY`). Checkout takes `payment_method` (CASH by
+  default, exactly as before, or ONLINE). Pay online orders wait in
+  `PAYMENT_PENDING` with the stock held; `POST /api/reservations/{ref}/pay`
+  calls Payment synchronously (5 s timeout, LP-89 circuit breaker): success
+  → Reserved and Paid online; declined or insufficient funds → Cancelled and
+  the stock released; timeout or Payment down → the same, nothing confirmed,
+  and a refund is asked for in case the charge happened. Cancelling a
+  paid-online order refunds it synchronously after the commit (timer
+  retries). PaymentSucceeded / PaymentFailed / PaymentRefunded go through the
+  LP-90 outbox only after Payment decided, each with one notification.
+- **Delivery tracking (LP-95).** The restaurant moves a delivery Accepted →
+  Preparing → Out for delivery (courier name and phone) → Delivered through
+  `POST /api/shop/reservations/{ref}/delivery-step`. Under the order lock,
+  Reservations checks it is the next step and calls Delivery's
+  `POST /internal/jobs/{ref}/advance` (Delivery also refuses skipping or going
+  back, and stamps the time of each step); then, in one transaction, it saves
+  `Order.delivery_step`, a history row, one notification (one per order and
+  step, never depending on the broker) and one outbox event
+  (`DeliveryAccepted`, `DeliveryPreparing`, `DeliveryOutForDelivery`,
+  `DeliveryDelivered`; the LP-90 consumer only makes sure the same
+  notification exists). Delivered marks the order Paid. The customer reads
+  `GET /api/deliveries/{ref}` from Delivery (own job only): steps and times,
+  the courier once out for delivery, an estimated arrival; the order page
+  refreshes it every 5 seconds. The customer may cancel a delivery until
+  Preparing, the restaurant until Out for delivery; the pickup code cannot pay
+  a delivery order.
+
 ## 3. Responsibilities and data ownership
 
 | Service | Owns | Refers to by ID |
 | --- | --- | --- |
 | Accounts | User, password hash, role, login, token issuing | none |
-| Marketplace | Shop (profile, approval), Listing, StockAdjustment, Allocation | `operator_user_id`, `reservation_ref` |
-| Reservations | Order, OrderLine (agreed-term snapshot), OrderEvent (LP-17; called Reservation/ReservationEvent below) | `customer_user_id`, `listing_id`, `shop_id`, `branch_id` |
+| Marketplace | Shop (profile, approval), Branch (with its LP-94 delivery settings), Listing, StockAdjustment, Allocation | `operator_user_id`, `reservation_ref` |
+| Reservations | Order, OrderLine (agreed-term snapshot), OrderEvent (LP-17; called Reservation/ReservationEvent below), DeliveryRequest (LP-94) | `customer_user_id`, `listing_id`, `shop_id`, `branch_id` |
+| Delivery (LP-94) | DeliveryJob: address, area, phone, notes, fee, status, courier, step times | `order_ref` (= `reservation_ref`), `shop_id`, `branch_id`, `customer_user_id` |
 
 Changes from `docs/database-design.md`:
 

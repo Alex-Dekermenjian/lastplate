@@ -25,7 +25,7 @@
     <h2>{{ order.pickup_code }} · {{ order.customer_first_name }}</h2>
     <p class="status-badge">{{ order.status_label }}</p>
     <ul>{% for item in order.items %}<li>{{ item.quantity }} × {{ item.title }}</li>{% endfor %}</ul>
-    <p>Cash total: <strong>${{ order.total|floatformat:2 }}</strong></p>
+    {% if order.paid_online %}<p><span class="badge">Paid online</span> ${{ order.total|floatformat:2 }}: nothing to collect.</p>{% else %}<p>Cash total: <strong>${{ order.total|floatformat:2 }}</strong></p>{% endif %}
     <p>Pickup deadline: {{ order.pick_up_by }} (Lebanon time)</p>
     {% if order.customer_phone %}<p>Customer phone: {{ order.customer_phone }}</p>{% endif %}
     {% if order.active and not order.time_passed %}
@@ -33,9 +33,14 @@
       {% csrf_token %}
       <input type="hidden" name="branch_id" value="{{ order.branch_id }}">
       <input type="hidden" name="version" value="{{ order.version }}">
+      {% if order.paid_online %}
+        {# LP-96: already paid online, so the handover asks for no cash. #}
+        <button class="button button--primary" type="submit">Hand over (paid online)</button>
+      {% else %}
       <div class="check"><input id="cash-received" name="cash_received" value="yes" type="checkbox" required>
         <label for="cash-received">Cash received: ${{ order.total|floatformat:2 }}</label></div>
       <button class="button button--primary" type="submit">Paid</button>
+      {% endif %}
     </form>
     {% elif order.can_undo %}
     <form method="post" action="{% url 'pickup-undo' order.ref %}">

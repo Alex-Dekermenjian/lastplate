@@ -16,9 +16,13 @@ class CollectionRefused(Exception):
         self.status = status
 
 
+DELIVERY_ORDER = "This is a delivery order. Mark it Delivered in Today's orders."
+
+
 def can_undo(order, now=None):
     now = now or timezone.now()
-    return (order.status == Status.COLLECTED and order.sync_state == SyncState.CONSUME_PENDING
+    # LP-95: delivery steps only move forward, so Delivered is never undone.
+    return (not order.is_delivery and order.status == Status.COLLECTED and order.sync_state == SyncState.CONSUME_PENDING
             and order.consumption_started_at is None and order.collected_at is not None
             and order.collected_at <= now < order.collected_at + UNDO_WINDOW)
 
@@ -29,6 +33,8 @@ def pay_or_undo(ref, shop_id, branch_id, version, *, undo=False):
             reservation_ref=ref, shop_id=shop_id, branch_id=branch_id).first()
         if order is None:
             raise CollectionRefused("not_found", "No order with this code here", 404)
+        if order.is_delivery:
+            raise CollectionRefused("delivery_order", DELIVERY_ORDER)
         # Read time AFTER acquiring the lock, including waits behind another actor.
         now = timezone.now()
         target = Status.CONFIRMED if undo else Status.COLLECTED

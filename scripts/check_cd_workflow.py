@@ -4,8 +4,8 @@ Runs in CI (smoke job) and locally; standard library only. It checks that:
 1. pull requests and pushes to main both run the tests (the trigger);
 2. the publish-images job runs only on a push to main and only after the
    test jobs (service) and the Compose smoke check (smoke) passed;
-3. it builds and pushes the accounts, marketplace, reservations and web
-   images to ghcr.io, tagged latest and the commit SHA;
+3. it builds and pushes the accounts, marketplace, reservations, web and
+   (LP-94) delivery images to ghcr.io, tagged latest and the commit SHA;
 4. it signs in with the built-in GITHUB_TOKEN and only this job may write
    packages (the workflow default stays read-only);
 5. no other job pushes images.
@@ -57,7 +57,9 @@ def main():
     check("password: ${{ secrets.GITHUB_TOKEN }}" in publish and "registry: ghcr.io" in publish,
           "it signs in to ghcr.io with the built-in GITHUB_TOKEN")
     for image, context in (("accounts", "services/accounts"), ("marketplace", "services/marketplace"),
-                           ("reservations", "services/reservations"), ("web", "web")):
+                           ("reservations", "services/reservations"), ("web", "web"),
+                           ("delivery", "services/delivery"),  # LP-94
+                           ("payment", "services/payment")):  # LP-96
         check(f"image: {image}\n            context: {context}" in publish,
               f"it builds the {image} image from {context}")
     check("ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lastplate-" in publish,

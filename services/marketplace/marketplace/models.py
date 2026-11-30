@@ -202,6 +202,12 @@ class Branch(models.Model):
     # defaults to it, and a pickup end after it needs the owner's confirm.
     # Empty: not set, so nothing is checked.
     closing_time = models.TimeField(null=True, blank=True)
+    # LP-94: whether this branch delivers, its fee (paid in cash on delivery)
+    # and the places it delivers to (names from the website's Lebanon list).
+    # Off by default: a branch is pickup only until its owner turns it on.
+    delivery_enabled = models.BooleanField(default=False, db_default=False)
+    delivery_fee = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    delivery_areas = models.JSONField(default=list, blank=True)
     # A removed branch is hidden but kept, so past offers keep their branch.
     removed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -210,6 +216,13 @@ class Branch(models.Model):
     class Meta:
         ordering = ["position", "id"]
         indexes = [models.Index(fields=["shop", "removed_at"], name="marketplace_branch_active")]
+        constraints = [
+            # LP-94: a branch that delivers always has a fee (it may be 0).
+            models.CheckConstraint(
+                condition=Q(delivery_enabled=False) | Q(delivery_fee__isnull=False, delivery_fee__gte=0),
+                name="marketplace_branch_delivery_has_fee",
+            ),
+        ]
 
     @property
     def is_active(self):

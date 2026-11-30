@@ -10,6 +10,7 @@ from . import strike_views
 from . import demo_views
 from . import notification_views
 from . import timer_views
+from . import delivery_step_views
 from .sales_views import sales
 
 urlpatterns = [
@@ -21,6 +22,8 @@ urlpatterns = [
     # LP-79: the restaurant cancels one order, or all of a branch's for today, with a reason.
     path("shop/reservations/<uuid:ref>/cancel", shop_cancel_views.shop_cancel, name="shop-cancel-order"),
     path("shop/reservations/cancel-all", shop_cancel_views.shop_cancel_all, name="shop-cancel-all"),
+    # LP-95: the restaurant moves a delivery order one step forward.
+    path("shop/reservations/<uuid:ref>/delivery-step", delivery_step_views.delivery_step, name="delivery-step"),
     path("admin/shop-cancellations", shop_cancel_views.shop_cancellations, name="shop-cancellations"),
     path("shop/reservations", shop_reservations, name="shop-reservations"),
     # LP-25: the web asks for late orders to expire whenever the offers list is shown.
@@ -45,4 +48,6 @@ urlpatterns = [
     path("reservations/<uuid:ref>", views.reservation_detail, name="reservation-detail"),
     # LP-27: the customer cancels their own Reserved order before pick-up-by.
     path("reservations/<uuid:ref>/cancel", views.reservation_cancel, name="reservation-cancel"),
+    # LP-96: the customer pays a Pay online order (synchronous with Payment).
+    path("reservations/<uuid:ref>/pay", views.reservation_pay, name="reservation-pay"),
 ]

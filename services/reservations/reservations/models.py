@@ -37,6 +37,8 @@ class Status(models.TextChoices):
     # Labels are the words customers and shops see (docs/microservices-plan.md
     # §6). PROCESSING and NOT_RESERVED are internal and never shown as orders.
     PROCESSING = "PROCESSING", "Processing"
+    # LP-96: Pay online: the stock is held while the customer pays.
+    PAYMENT_PENDING = "PAYMENT_PENDING", "Awaiting payment"
     CONFIRMED = "CONFIRMED", "Reserved"
     NOT_RESERVED = "NOT_RESERVED", "Not reserved"
     CANCELLED = "CANCELLED", "Cancelled"
@@ -46,13 +48,15 @@ class Status(models.TextChoices):
 
 # The four statuses customers and shops ever see, with their wording.
 VISIBLE_STATUSES = {
+    # LP-96: the customer sees it while paying (restaurants never do).
+    Status.PAYMENT_PENDING: "Awaiting payment",
     Status.CONFIRMED: "Reserved",
     Status.COLLECTED: "Paid",
     Status.CANCELLED: "Cancelled",
     Status.EXPIRED: "Expired",
 }
 # Orders that still hold a pickup code at the counter.
-OPEN_STATUSES = (Status.PROCESSING, Status.CONFIRMED)
+OPEN_STATUSES = (Status.PROCESSING, Status.PAYMENT_PENDING, Status.CONFIRMED)
 
 
 class SyncState(models.TextChoices):
@@ -77,6 +81,46 @@ class Actor(models.TextChoices):
     SHOP = "SHOP", "Restaurant"
     ADMIN = "ADMIN", "Admin"
     SYSTEM = "SYSTEM", "System"
+
+
+class Fulfilment(models.TextChoices):
+    """LP-94: how the customer gets the food. Pickup is what LastPlate always did."""
+
+    PICKUP = "PICKUP", "Pickup"
+    DELIVERY = "DELIVERY", "Delivery"
+
+
+class PaymentMethod(models.TextChoices):
+    """LP-96: cash at pickup or on delivery (as always), or paid online."""
+
+    CASH = "CASH", "Cash"
+    ONLINE = "ONLINE", "Paid online"
+
+
+class RefundState(models.TextChoices):
+    """LP-96: a paid-online order that was cancelled gets its money back."""
+
+    NONE = "", "Not refunded"
+    REFUND_PENDING = "REFUND_PENDING", "Refund pending"
+    REFUNDED = "REFUNDED", "Refunded"
+
+
+class DeliveryStep(models.TextChoices):
+    """LP-95: where a delivery order is. The Delivery service owns the job and
+    its step times; this is Reservations' copy of the step, changed only by
+    reservations.delivery_steps under the order's lock, together with the
+    notification and the event of that step."""
+
+    REQUESTED = "REQUESTED", "Waiting for the restaurant"
+    ACCEPTED = "ACCEPTED", "Accepted"
+    PREPARING = "PREPARING", "Preparing"
+    OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY", "Out for delivery"
+    DELIVERED = "DELIVERED", "Delivered"
+
+
+# LP-95: the order of the steps; they only ever move forward, one at a time.
+DELIVERY_STEPS = [DeliveryStep.REQUESTED, DeliveryStep.ACCEPTED, DeliveryStep.PREPARING,
+                  DeliveryStep.OUT_FOR_DELIVERY, DeliveryStep.DELIVERED]
 
 
 class NoDeleteQuerySet(models.QuerySet):
@@ -136,6 +180,30 @@ class Order(models.Model):
     pickup_address = models.CharField(max_length=255, blank=True, default="")
     shop_phone = models.CharField(max_length=150, blank=True, default="")
 
+    # LP-94: pickup (as always) or delivery. For delivery, the fee agreed at
+    # checkout (from Marketplace, never from the browser) is a snapshot that
+    # never changes, and total_cash already includes it, once.
+    fulfilment = models.CharField(max_length=10, choices=Fulfilment.choices, default=Fulfilment.PICKUP,
+                                  db_default=Fulfilment.PICKUP)
+    delivery_fee = models.DecimalField(max_digits=8, decimal_places=2, default=0, db_default=0)
+    # LP-95: the delivery's current step (blank for pickup orders).
+    delivery_step = models.CharField(max_length=20, choices=DeliveryStep.choices, blank=True, default="",
+                                     db_default="")
+
+    # LP-96: how it is paid. Cash is what LastPlate always did. For Pay online
+    # the order keeps the Payment service's transaction id and the card's
+    # last 4 digits only (never the full number or the CVC).
+    payment_method = models.CharField(max_length=10, choices=PaymentMethod.choices, default=PaymentMethod.CASH,
+                                      db_default=PaymentMethod.CASH)
+    paid_online_at = models.DateTimeField(null=True, blank=True)
+    payment_transaction_id = models.UUIDField(null=True, blank=True)
+    card_last4 = models.CharField(max_length=4, blank=True, default="", db_default="")
+    payment_failure = models.CharField(max_length=200, blank=True, default="", db_default="")
+    refund_state = models.CharField(max_length=20, choices=RefundState.choices, blank=True, default="",
+                                    db_default="")
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    refund_attempts = models.PositiveIntegerField(default=0, db_default=0)
+
     objects = OrderQuerySet.as_manager()
 
     class Meta:
@@ -147,7 +215,7 @@ class Order(models.Model):
             # consumption claim. Undo must never collide with a new order.
             models.UniqueConstraint(
                 fields=["branch_id", "pickup_code"],
-                condition=Q(status__in=["PROCESSING", "CONFIRMED"]) | Q(
+                condition=Q(status__in=["PROCESSING", "PAYMENT_PENDING", "CONFIRMED"]) | Q(
                     status="COLLECTED", sync_state="CONSUME_PENDING", consumption_started_at__isnull=True),
                 name="order_unique_open_pickup_code_per_branch",
             ),
@@ -164,6 +232,13 @@ class Order(models.Model):
                 condition=(Q(status="COLLECTED") & Q(collected_at__isnull=False))
                 | (~Q(status="COLLECTED") & Q(collected_at__isnull=True)),
                 name="order_collected_at_matches_status",
+            ),
+            # LP-94: pickup orders never carry a delivery fee.
+            models.CheckConstraint(condition=Q(fulfilment__in=["PICKUP", "DELIVERY"]),
+                                   name="order_valid_fulfilment"),
+            models.CheckConstraint(
+                condition=Q(delivery_fee__gte=0) & (Q(fulfilment="DELIVERY") | Q(delivery_fee=0)),
+                name="order_delivery_fee_only_for_delivery",
             ),
         ]
         indexes = [models.Index(fields=["branch_id", "status"], name="order_branch_status")]
@@ -191,6 +266,51 @@ class Order(models.Model):
     def status_label(self):
         """The wording customers and shops see, or None if never shown."""
         return VISIBLE_STATUSES.get(self.status)
+
+    @property
+    def is_delivery(self):
+        return self.fulfilment == Fulfilment.DELIVERY
+
+    @property
+    def items_total(self):
+        """LP-94: what the food costs, without the delivery fee."""
+        return self.total_cash - self.delivery_fee
+
+
+class DeliveryRequest(models.Model):
+    """LP-94: where a delivery order goes, as the customer entered it, and
+    whether the Delivery service has the job yet.
+
+    Saved with the order, before any call to Delivery, so the job can be sent
+    again by the timer if Delivery was down (plan section 6, the same pattern
+    as Marketplace's stock). The job itself (its status, courier and times)
+    belongs to the Delivery service; this row only remembers what to send and
+    whether Delivery acknowledged it. Never deleted.
+    """
+
+    order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name="delivery")
+    address = models.CharField(max_length=255)
+    area = models.CharField(max_length=100)
+    phone = models.CharField(max_length=32)
+    notes = models.CharField(max_length=500, blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    # Set when Delivery confirmed it has the job (201 or 200).
+    job_created_at = models.DateTimeField(null=True, blank=True)
+    # How many times the job was sent without an answer, and the last time.
+    attempts = models.PositiveIntegerField(default=0)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    # The order was cancelled: Delivery must cancel the job too. Set in the
+    # same transaction as the cancellation; job_cancelled_at once Delivery agreed.
+    cancel_requested_at = models.DateTimeField(null=True, blank=True)
+    job_cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    objects = NoDeleteQuerySet.as_manager()
+
+    def __str__(self):
+        return f"Delivery to {self.area} for {self.order}"
+
+    def delete(self, *args, **kwargs):
+        raise NotDeletable("Delivery requests are never deleted.")
 
 
 class OrderLine(models.Model):
@@ -334,6 +454,15 @@ class NotificationKind(models.TextChoices):
     TEN_MINUTES_LEFT = "TEN_MINUTES_LEFT", "10 minutes left"
     SHOP_CANCELLED = "SHOP_CANCELLED", "Cancelled by the restaurant"
     EXPIRED = "EXPIRED", "Expired"
+    # LP-95: one per delivery step.
+    DELIVERY_ACCEPTED = "DELIVERY_ACCEPTED", "Delivery accepted"
+    DELIVERY_PREPARING = "DELIVERY_PREPARING", "Delivery being prepared"
+    DELIVERY_ON_THE_WAY = "DELIVERY_ON_THE_WAY", "Delivery on the way"
+    DELIVERY_DELIVERED = "DELIVERY_DELIVERED", "Delivered"
+    # LP-96: one each.
+    PAYMENT_SUCCEEDED = "PAYMENT_SUCCEEDED", "Payment succeeded"
+    PAYMENT_FAILED = "PAYMENT_FAILED", "Payment failed"
+    PAYMENT_REFUNDED = "PAYMENT_REFUNDED", "Payment refunded"
 
 
 class Notification(models.Model):

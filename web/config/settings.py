@@ -59,6 +59,8 @@ SERVICE_URLS = {
     "accounts": os.environ.get("ACCOUNTS_SERVICE_URL", "http://127.0.0.1:8001"),
     "marketplace": os.environ.get("MARKETPLACE_SERVICE_URL", "http://127.0.0.1:8002"),
     "reservations": os.environ.get("RESERVATIONS_SERVICE_URL", "http://127.0.0.1:8003"),
+    # LP-95: the customer's delivery tracking.
+    "delivery": os.environ.get("DELIVERY_SERVICE_URL", "http://127.0.0.1:8004"),
 }
 # The address a visitor's browser uses for Marketplace. Only the staff admin link
 # below uses it; photos go through this site's /media/ route instead (LP-46).
