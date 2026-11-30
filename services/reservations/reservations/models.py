@@ -459,6 +459,8 @@ class NotificationKind(models.TextChoices):
     DELIVERY_PREPARING = "DELIVERY_PREPARING", "Delivery being prepared"
     DELIVERY_ON_THE_WAY = "DELIVERY_ON_THE_WAY", "Delivery on the way"
     DELIVERY_DELIVERED = "DELIVERY_DELIVERED", "Delivered"
+    # LP-98: "Order placed! We sent it to <restaurant>."
+    ORDER_PLACED = "ORDER_PLACED", "Order placed"
     # LP-96: one each.
     PAYMENT_SUCCEEDED = "PAYMENT_SUCCEEDED", "Payment succeeded"
     PAYMENT_FAILED = "PAYMENT_FAILED", "Payment failed"

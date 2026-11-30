@@ -70,7 +70,9 @@ class PaymentPageTests(CheckoutTestCase):
 
     def test_success_reserves_and_empties_the_cart(self):
         response, call = self.post(CARD)
-        self.assertRedirects(response, reverse("order-detail", args=[REF]), fetch_redirect_response=False)
+        # LP-98: the "Order placed!" screen.
+        self.assertRedirects(response, reverse("order-detail", args=[REF]) + "?placed=1",
+                             fetch_redirect_response=False)
         self.assertEqual(call.call_args[0][2], {"number": "4242 4242 4242 4242", "expiry": "12/30", "cvc": "123"})
         self.assertNotIn(CART_KEY, self.client.session)
 

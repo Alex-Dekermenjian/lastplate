@@ -39,6 +39,17 @@ from .timers import expire_due_orders_quietly
 MAX_LISTED = 50
 
 
+def status_label(order):
+    """The status as customers see it. LP-98: an order whose card payment
+    failed says "Payment declined"; one the restaurant could not be reached
+    for says "Not placed"."""
+    if order.status == Status.CANCELLED and order.paid_online_at is None and order.payment_failure:
+        return "Payment declined"
+    if order.status == Status.CANCELLED and order.cancel_reason == "Restaurant unreachable":
+        return "Not placed"
+    return order.status_label
+
+
 def delivery_data(order):
     """LP-94: where a delivery order goes, or None for pickup. The address,
     phone and notes are shown only while the order is open (Reserved), as
@@ -63,7 +74,8 @@ def order_data(order):
         "reservation_ref": str(order.reservation_ref),
         "status": order.status,
         "customer_phone": order.customer_phone if order.status == Status.CONFIRMED else "",
-        "status_label": order.status_label,
+        # LP-98: a failed card reads "Payment declined", not "Cancelled by customer".
+        "status_label": status_label(order),
         # LP-78: who cancelled ("Customer", "Restaurant", "Admin") and when it was paid.
         "cancelled_by": order.get_cancelled_by_display() if order.cancelled_by else None,
         # LP-79: why it was cancelled, so the customer sees the restaurant's reason.

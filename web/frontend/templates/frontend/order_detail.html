@@ -23,6 +23,13 @@
 {% else %}
   {# LP-78: the page the customer shows at the counter. #}
   <article class="card card--wide order-page{% if not order.active %} order-page--done{% endif %}">
+    {% if placed %}
+      {# LP-98 #}
+      <div class="notice notice--success order-placed" role="status">
+        <h1>Order placed!</h1>
+        <p>We sent it to {{ order.place.name|default:"the restaurant" }}.</p>
+      </div>
+    {% endif %}
     <p class="order-page__status"><span class="status-badge{% if order.active %} status-badge--active{% endif %}">{{ order.status_label }}</span></p>
     {% if order.shop_cancel_reason %}
       {# LP-79: why the restaurant cancelled. #}

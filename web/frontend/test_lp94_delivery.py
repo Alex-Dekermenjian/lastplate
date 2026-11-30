@@ -40,7 +40,9 @@ class CartChoiceTests(CheckoutTestCase):
         self.assertContains(response, 'value="PICKUP" checked')
         self.assertContains(response, "Delivery: $2.00 fee, pay $9.50 in cash on delivery")
         self.assertContains(response, '<option value="Verdun"')
-        self.assertContains(response, "Total with delivery, paid in cash on delivery")
+        # LP-98: one total, whose label and amount follow the choice.
+        self.assertContains(response, 'data-delivery-total="9.50"')
+        self.assertContains(response, "Total, paid in cash at pickup")
 
     def test_pickup_sends_exactly_what_it_always_did(self):
         _, call, key = self.post({"fulfilment": "PICKUP"})

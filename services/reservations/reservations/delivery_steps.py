@@ -96,7 +96,7 @@ def advance(ref, shop, step, courier_name="", courier_phone="", now=None):
         order.save(update_fields=["delivery_step"])
         OrderEvent.objects.create(order=order, from_status=Status.CONFIRMED, to_status=Status.CONFIRMED,
                                   actor=Actor.SHOP, reason=f"Delivery: {step.label}", created_at=moment)
-        notifications.on_delivery_step(order, step, moment)
+        notifications.on_delivery_step(order, step, moment, courier_name=courier_name.strip())
         events.record_delivery_step(order, step, moment)
         if step == DeliveryStep.DELIVERED:
             order = change_status(order, Status.COLLECTED, actor=Actor.SHOP, sync_state=SyncState.CONSUME_PENDING,

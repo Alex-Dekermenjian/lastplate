@@ -60,9 +60,10 @@
       {% endfor %}
     </ul>
 
-    <p class="cart-total">
-      <span>Total, paid in cash at pickup</span>
-      <strong>${{ total }}</strong>
+    {# LP-98: the label and amount follow the Pickup/Delivery and Cash/Online choices. #}
+    <p class="cart-total" data-total-line data-pickup-total="{{ total }}"{% if delivery %} data-delivery-total="{{ delivery.total }}"{% endif %}>
+      <span data-total-label>{{ total_label }}</span>
+      <strong data-total-amount>${{ shown_total }}</strong>
     </p>
 
     {# LP-19: the real checkout. The key stays the same while the cart does. #}
@@ -96,7 +97,7 @@
               <p class="help">This branch delivers only to these areas.</p>
             </div>
             <div class="field">
-              <label for="delivery-phone">Phone for the driver</label>
+              <label for="delivery-phone">Phone (for the driver and the restaurant)</label>
               <input id="delivery-phone" name="delivery_phone" type="tel" maxlength="32" autocomplete="tel" value="{{ delivery_form.phone }}">
             </div>
             <div class="field">
@@ -104,7 +105,6 @@
               <textarea id="delivery-notes" name="delivery_notes" maxlength="500" rows="2">{{ delivery_form.notes }}</textarea>
             </div>
             <p class="cart-total"><span>Delivery fee</span><strong>${{ delivery.fee }}</strong></p>
-            <p class="cart-total"><span>Total with delivery, paid in cash on delivery</span><strong>${{ delivery.total }}</strong></p>
           </div>
         {% endif %}
         {# LP-96: cash (as always) or a demo online payment. #}
@@ -115,15 +115,16 @@
           <label class="choice"><input type="radio" name="payment_method" value="ONLINE"{% if online_chosen %} checked{% endif %}>
             Pay online now (demo card, no real money)</label>
         </fieldset>
-        <div class="field">
+        {# LP-98: hidden when Delivery is chosen: its phone is used for both. #}
+        <div class="field" data-contact-phone>
           <label for="customer-phone">Contact phone (optional)</label>
           <input id="customer-phone" name="customer_phone" type="tel" maxlength="32" autocomplete="tel">
           <p class="help">The restaurant can see this only while your order is Reserved.</p>
         </div>
         <button class="button button--primary button--block" type="submit">Reserve</button>
       </form>
-      <p class="help" style="text-align: center;">We hold the food for you; you pay in cash at pickup.</p>
-      {% if delivery %}<script src="{% static 'js/delivery-choice.js' %}" defer></script>{% endif %}
+      <p class="help" style="text-align: center;" data-pay-help>{{ pay_help }}</p>
+      <script src="{% static 'js/checkout-choice.js' %}" defer></script>
     {% endif %}
   {% endif %}
 </section>

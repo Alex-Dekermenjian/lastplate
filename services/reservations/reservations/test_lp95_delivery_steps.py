@@ -98,7 +98,7 @@ class StepsOnlyForwardTests(StepTestCase):
         response = self.step("ACCEPTED")
         self.assertEqual((response.status_code, response.json()["code"]), (503, "delivery_unavailable"))
         self.assertEqual(self.order().delivery_step, "REQUESTED")
-        self.assertFalse(Notification.objects.exists())
+        self.assertFalse(Notification.objects.filter(kind__startswith="DELIVERY_").exists())
 
     def test_a_pickup_order_has_no_delivery_steps(self):
         pickup_ref = self.reserve((42, 1)).json()["reservation_ref"]
@@ -130,9 +130,12 @@ class OneNotificationPerStepTests(StepTestCase):
 
     def test_each_step_creates_one_notification(self):
         self.walk_to("DELIVERED")
-        kinds = list(Notification.objects.filter(order=self.order()).values_list("kind", flat=True))
+        kinds = list(Notification.objects.filter(order=self.order(), kind__startswith="DELIVERY_")
+                     .values_list("kind", flat=True))
         self.assertEqual(sorted(kinds), sorted(self.KINDS))
-        self.assertIn("on the way", Notification.objects.get(kind=NotificationKind.DELIVERY_ON_THE_WAY).message)
+        # LP-98 wording.
+        self.assertEqual(Notification.objects.get(kind=NotificationKind.DELIVERY_ON_THE_WAY).message,
+                         "Out for delivery with Rami")
 
     def test_repeating_a_step_creates_nothing_new(self):
         self.walk_to("ACCEPTED")
