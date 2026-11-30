@@ -18,7 +18,7 @@ from rest_framework.views import APIView
 
 from .authentication import IsShopOperator
 from . import public_cache
-from .browse import visible_listing, visible_listings, visible_shop
+from .browse import visible_listing, visible_listings, visible_shop, without_ended_offers
 from .listing_service import (
     UnpublishError,
     save_listing_draft,
@@ -722,7 +722,8 @@ def listing_stock_adjustments(request, pk):
 def browse_listings(request):
     # LP-86: the same for every visitor, so it is cached (public_cache.py).
     def compute():
-        visible = visible_listings()
+        # LP-69: sold-out offers are listed too; the page puts them last.
+        visible = visible_listings(include_sold_out=True)
         serializer = PublicListingSerializer(
             [listing for listing, _shop in visible],
             many=True,
@@ -734,6 +735,9 @@ def browse_listings(request):
         return serializer.data, True
 
     data, outcome = public_cache.cached(public_cache.BROWSE, compute)
+    # LP-69: a stored list can be up to a minute old; an offer whose pickup
+    # window ended in that time must not still be listed.
+    data = without_ended_offers(data)
     return Response(data, status=status.HTTP_200_OK, headers={"X-Cache": outcome})
 
 

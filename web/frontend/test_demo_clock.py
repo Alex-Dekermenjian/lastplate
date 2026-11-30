@@ -140,6 +140,16 @@ class MovingBackTests(DemoClockTestCase):
         self.assertEqual(self.messages_of(response, "info"),
                          ["1 order placed after this time was deleted and the food is back on sale."])
 
+    def test_it_says_how_many_expired_orders_are_reserved_again(self):
+        for restored, text in ((1, "1 order that was cancelled, paid or expired after this time is Reserved again."),
+                               (3, "3 orders that were cancelled, paid or expired after this time are Reserved again.")):
+            with self.subTest(restored=restored):
+                self.client = self.client_class()
+                self.rewind_answer = (200, {"orders_removed": 0, "orders_restored": restored})
+                response = self.set_time(timezone.now() - timedelta(hours=3))
+
+                self.assertEqual(self.messages_of(response, "info"), [text])
+
     def test_no_message_when_nothing_was_deleted(self):
         response = self.set_time(timezone.now() - timedelta(hours=3))
 

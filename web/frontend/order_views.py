@@ -25,6 +25,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from . import services
 from .account_views import authenticated_call, customer_required
 from .browse_views import lebanon_time, pickup_window
+from .ratings import MAX_COMMENT_LENGTH, own_rating_for_display
 from .services import ServiceUnavailable
 
 ORDERS_UNAVAILABLE = "Can't load your orders right now, please try again."
@@ -104,6 +105,13 @@ def order_for_display(order, place=None):
         "place": place or {},
         # LP-94: delivery orders show where to and the fee (already in the total).
         **delivery_for_display(order),
+        # LP-81: a Paid order can be rated once, within 7 days of paying.
+        "paid": order.get("status") == "COLLECTED",
+        "rating": own_rating_for_display(order.get("rating")),
+        "can_rate": order.get("can_rate") is True,
+        "rate_until": _clock(lebanon_time(order.get("rate_until"))) if order.get("can_rate") is True else "",
+        "rating_known": "can_rate" in order,
+        "max_comment_length": MAX_COMMENT_LENGTH,
     }
 
 

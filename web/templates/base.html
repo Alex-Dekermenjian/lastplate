@@ -56,6 +56,8 @@
   <script src="{% static 'js/demo-clock.js' %}" defer></script>
   {# LP-54: the one-tap peek on "Blurred with magic" photos (does nothing elsewhere). #}
   <script src="{% static 'js/photo-peek.js' %}" defer></script>
+  {# LP-69: the offers list refreshes itself every 10 seconds (does nothing on pages without one). #}
+  <script src="{% static 'js/offers-refresh.js' %}" defer></script>
   {% if request.session.account.role == "SHOP_OPERATOR" %}
     <script src="{% static 'js/orders-badge.js' %}" defer></script>
   {% endif %}

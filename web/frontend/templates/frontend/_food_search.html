@@ -2,6 +2,13 @@
 {# It's a plain GET form, so a search can be shared or bookmarked. #}
 <form class="food-search" method="get" action="" role="search" aria-label="Search food">
   <div class="food-search__row">
+    {# LP-69: search by restaurant name. #}
+    {% with field=search_form.q %}
+      <div class="field food-search__name">
+        <label for="{{ field.id_for_label }}">🔍 {{ field.label }}</label>
+        {{ field }}
+      </div>
+    {% endwith %}
     {% with field=search_form.place %}
       <div class="field food-search__place">
         <label for="{{ field.id_for_label }}">📍 {{ field.label }}</label>
@@ -14,27 +21,17 @@
         {{ field }}
       </div>
     {% endwith %}
+    {# LP-81: only restaurants rated 4 stars or more. #}
+    {% with field=search_form.rating %}
+      <div class="field food-search__rating">
+        <label for="{{ field.id_for_label }}">⭐ {{ field.label }}</label>
+        {{ field }}
+      </div>
+    {% endwith %}
   </div>
 
   <div class="food-search__actions">
     <button class="button button--primary" type="submit">Search</button>
-    {% if searching %}<a class="button button--secondary" href="?">Clear</a>{% endif %}
+    {% if searching %}<a class="button button--secondary" href="?">Clear filters</a>{% endif %}
   </div>
 </form>
-
-{% if searching %}
-  <p class="offer-count" role="status">
-    {{ offers|length }} offer{{ offers|length|pluralize }}
-    {% if search_type %} · {{ search_type }}{% endif %}
-    {% if search_place %} in {{ search_place }}{% endif %}
-  </p>
-  {% if not offers %}
-    <div class="notice notice--info">
-      <p>No food matches your search right now.</p>
-      {% if nearby %}
-        <p><a href="?{{ nearby.query }}">See {{ nearby.count }} offer{{ nearby.count|pluralize }} in all of {{ nearby.region }}</a></p>
-      {% endif %}
-      {% if total_offers %}<p><a href="?">See all {{ total_offers }} offer{{ total_offers|pluralize }} in Lebanon</a></p>{% endif %}
-    </div>
-  {% endif %}
-{% endif %}

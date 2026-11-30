@@ -497,6 +497,42 @@ class Notification(models.Model):
         return f"{self.get_kind_display()} for order {self.order_id}"
 
 
+class Rating(models.Model):
+    """LP-81: what a customer thought of a Paid order, 1 to 5 stars and an
+    optional short comment.
+
+    One per order (a database rule, not only a check in code), and only for
+    the order's own customer within 7 days of paying (reservations.ratings).
+    The restaurant is copied from the order so a shop's average is one
+    indexed filter. The admin can hide the comment; the stars still count.
+    """
+
+    ref = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name="rating")
+    customer_user_id = models.PositiveBigIntegerField(db_index=True)
+    shop_id = models.PositiveBigIntegerField(db_index=True)
+    stars = models.PositiveSmallIntegerField()
+    comment = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    # Set by the admin (an Accounts user ID, never a ForeignKey) to hide an abusive comment.
+    comment_hidden_at = models.DateTimeField(null=True, blank=True)
+    comment_hidden_by_user_id = models.PositiveBigIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(condition=Q(stars__gte=1) & Q(stars__lte=5), name="rating_stars_one_to_five"),
+            models.CheckConstraint(
+                condition=(Q(comment_hidden_at__isnull=True) & Q(comment_hidden_by_user_id__isnull=True))
+                | (Q(comment_hidden_at__isnull=False) & Q(comment_hidden_by_user_id__isnull=False)),
+                name="rating_hidden_by_matches_hidden_at",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.stars} stars for order {self.order_id}"
+
+
 class OutboxEvent(models.Model):
     """LP-90: an order event waiting to be sent (or already sent) to the
     Redis Stream. Written in the same transaction as the status change, so

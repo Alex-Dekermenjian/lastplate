@@ -1,0 +1,31 @@
+{# LP-69: the count, the "No offers match" message and the food cards. #}
+{# One block that offers-refresh.js swaps for a fresh copy of itself every 10 seconds. #}
+<div data-offers-live data-refresh-seconds="10">
+  {% if searching %}
+    <p class="offer-count" role="status">
+      {{ available_count }} offer{{ available_count|pluralize }}
+      {% if search_name %} · {{ search_name }}{% endif %}
+      {% if search_type %} · {{ search_type }}{% endif %}
+      {% if search_rating %} · {{ search_rating }}{% endif %}
+      {% if search_place %} in {{ search_place }}{% endif %}
+    </p>
+    {% if not offers %}
+      <div class="notice notice--info empty-state">
+        <p><strong>No offers match</strong> your search right now.</p>
+        {% if nearby %}
+          <p><a href="?{{ nearby.query }}">See {{ nearby.count }} offer{{ nearby.count|pluralize }} in all of {{ nearby.region }}</a></p>
+        {% endif %}
+        {% if total_offers %}<p><a href="?">See all {{ total_offers }} offer{{ total_offers|pluralize }} in Lebanon</a></p>{% endif %}
+        <p><a class="button button--primary" href="?">Clear filters</a></p>
+      </div>
+    {% endif %}
+  {% elif not offers %}
+    <p class="notice notice--info">There's no food available right now. Check back later today.</p>
+  {% else %}
+    <p class="offer-count">{{ available_count }} offer{{ available_count|pluralize }} available</p>
+  {% endif %}
+  {% if offers %}
+    {% if not available_count %}<p class="notice notice--info">Everything here is sold out right now. Check back later today.</p>{% endif %}
+    {% include "frontend/_offer_grid.html" %}
+  {% endif %}
+</div>

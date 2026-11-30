@@ -265,6 +265,25 @@ One row per order and kind (unique), so the same notification is never created t
 `SHOP_CANCELLED` and `EXPIRED` are written in the same transaction as the status change's event.
 `TEN_MINUTES_LEFT` is written by the timer (`expire_due_orders`) once `pick_up_by` is 10 minutes or less away.
 
+### Rating (implemented in LP-81)
+
+Owned by Reservations, next to the orders it is about. Nobody reads this table from another service: the web site asks the API for the average and count per restaurant (`GET /api/ratings/summary?shop_ids=1,2`).
+
+| Field | Purpose |
+| --- | --- |
+| ref | Public reference used by the API |
+| order | The Paid order it rates (one-to-one: an order is rated once) |
+| customer_user_id | The order's customer; only they can rate it |
+| shop_id | The order's restaurant, copied so a restaurant's average is one indexed filter |
+| stars | 1 to 5 (database check) |
+| comment | Optional, up to 300 characters |
+| created_at | When it was given |
+| comment_hidden_at / comment_hidden_by_user_id | Set together by the admin to hide an abusive comment; the stars still count |
+
+A customer rates a Paid order once, within 7 days of paying; restaurants and the admin cannot rate.
+Averages and counts use ratings of orders that are Paid at that moment, shown as "★ 4.3 (27)" or "New" when there are none.
+The home page can filter to restaurants rated 4 stars and up.
+
 ## 9. Stock calculations
 
 T = total_quantity.

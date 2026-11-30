@@ -406,7 +406,7 @@ class SearchPageTests(CartTestCase):
         response = self.search(place="Badaro")
 
         self.assertEqual(self.titles(response), [])
-        self.assertContains(response, "No food matches your search right now.")
+        self.assertContains(response, "No offers match")
 
     def test_the_search_tab_is_the_highlighted_one(self):
         html = self.search().content.decode()

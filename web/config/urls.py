@@ -29,6 +29,7 @@ from frontend import (
     password_views,
     photo_peek,
     pickup_views,
+    rating_views,
     sales_views,
     shop_order_views,
     views,
@@ -36,6 +37,7 @@ from frontend import (
 
 urlpatterns = [
     path("", views.home, name="home"),
+    path("status/", views.service_status, name="service-status"),  # LP-69: moved off the home page
 
     # LP-13: Public food browsing (no sign-in).
     path("offers/", browse_views.browse_offers, name="browse-offers"),
@@ -75,6 +77,8 @@ urlpatterns = [
     path("orders/<uuid:reservation_ref>/tracking/", order_views.order_tracking, name="order-tracking"),
     # LP-96: the demo payment page for a Pay online order.
     path("orders/<uuid:reservation_ref>/pay/", order_views.order_pay, name="order-pay"),
+    # LP-81: the customer rates a Paid order.
+    path("orders/<uuid:reservation_ref>/rate/", rating_views.order_rate, name="order-rate"),
 
     # LP-18: the Search tab of the customer's bottom bar (My orders is LP-78, above).
     path("search/", customer_views.search, name="search"),
@@ -115,6 +119,10 @@ urlpatterns = [
          name="console-block-customer"),
     path("console/customers/<int:customer_user_id>/unblock/", customer_console_views.unblock_customer,
          name="console-unblock-customer"),
+    # LP-81: the admin hides (or shows again) an abusive comment.
+    path("console/ratings/", rating_views.console_ratings, name="console-ratings"),
+    path("console/ratings/<uuid:rating_ref>/hide/", rating_views.console_hide_rating, name="console-hide-rating"),
+    path("console/ratings/<uuid:rating_ref>/show/", rating_views.console_show_rating, name="console-show-rating"),
     # LP-50: find an account and give it a temporary password.
     path("console/accounts/", password_views.console_accounts, name="console-accounts"),
     path("console/accounts/<int:user_id>/temporary-password/", password_views.console_temporary_password,

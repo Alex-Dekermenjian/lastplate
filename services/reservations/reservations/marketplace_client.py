@@ -162,6 +162,21 @@ def demo_rewind(since, refs):
     return body.get("allocations_removed", 0) if isinstance(body, dict) else 0
 
 
+def demo_restore(groups):
+    """Demo clock only: hold the food again for orders that are Reserved again.
+    `groups` is one list of references per order. Returns one True/False per
+    order (False: the food was not free any more, so that order stays Expired);
+    raises MarketplaceUnavailable unless Marketplace answered 200."""
+    if not settings.MARKETPLACE_SERVICE_KEY:
+        raise MarketplaceUnavailable("Marketplace service key is not configured")
+    status, body = _request("POST", "/internal/demo-restore",
+                            {"groups": [[str(ref) for ref in group] for group in groups]}, internal=True)
+    answers = body.get("restored") if status == 200 and isinstance(body, dict) else None
+    if not isinstance(answers, list) or len(answers) != len(groups):
+        raise MarketplaceUnavailable(f"Marketplace answered {status}")
+    return [answer is True for answer in answers]
+
+
 def allocate(ref, listing_id, quantity, expected_terms_revision):
     if not settings.MARKETPLACE_SERVICE_KEY:
         logger.error("MARKETPLACE_SERVICE_KEY is not set; Marketplace will refuse every stock call.")

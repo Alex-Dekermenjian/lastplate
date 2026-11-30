@@ -26,7 +26,7 @@ from rest_framework.response import Response
 
 from config import demo_clock
 
-from .allocation_service import AllocationError, consume, release, reserve, shop_cancel
+from .allocation_service import AllocationError, consume, demo_restore as restore_allocations, release, reserve, shop_cancel
 from .models import Allocation, Shop
 from .service_auth import internal_endpoint
 
@@ -220,5 +220,24 @@ def demo_rewind(request):
         with transaction.atomic():
             removed, _ = Allocation.objects.filter(Q(created_at__gt=since) | Q(reservation_ref__in=refs)).delete()
         return Response({"allocations_removed": removed})
+
+    return _run(action)
+
+
+@internal(["POST"])
+def demo_restore(request):
+    """Demo clock only: orders that expired after the new time are Reserved
+    again, so their released food is held again. One list of references per
+    order, restored all or nothing; the answer says which orders worked.
+    Does not exist (404) unless the demo clock is on."""
+    if not demo_clock.enabled():
+        return _error("not_found", "Not found.", status.HTTP_404_NOT_FOUND)
+
+    def action():
+        groups = _body(request).get("groups")
+        if not isinstance(groups, list) or not all(isinstance(group, list) for group in groups):
+            raise BadRequest("groups must be a list of lists of references.")
+        groups = [[_uuid(ref) for ref in group] for group in groups]
+        return Response({"restored": [restore_allocations(group) for group in groups]})
 
     return _run(action)

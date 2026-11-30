@@ -68,7 +68,7 @@ class PlaceSearchTests(SearchTestCase):
         response = self.search(place="Badaro")
 
         self.assertEqual(titles(response), [])
-        self.assertContains(response, "No food matches your search right now.")
+        self.assertContains(response, "No offers match")
         self.assertContains(response, "See 3 offers in all of Beirut")
         self.assertContains(response, "?place=region%3ABeirut")
         self.assertContains(response, "See all 4 offers in Lebanon")
@@ -118,20 +118,21 @@ class FoodTypeSearchTests(SearchTestCase):
             self.assertContains(response, f'<option value="{name}">{name}</option>', html=True)
         self.assertContains(response, '<option value="lastbag">Surprise bags (LastBag)</option>', html=True)
 
-    def test_only_where_and_type_of_food(self):
+    def test_the_search_boxes(self):
         response = self.search()
 
         self.assertContains(response, 'name="place"')
         self.assertContains(response, 'name="type"')
-        for gone in ('name="q"', 'name="category"', 'name="kind"', "More filters"):
+        self.assertContains(response, 'name="q"')  # LP-69 (card 19): the restaurant name box
+        for gone in ('name="category"', 'name="kind"', "More filters"):
             self.assertNotContains(response, gone)
 
     def test_an_unknown_type_is_ignored(self):
         self.assertEqual(len(titles(self.search(type="bakery"))), 4)
 
     def test_clear_returns_to_everything(self):
-        self.assertContains(self.search(type="Pizza"), 'href="?">Clear</a>')
-        self.assertNotContains(self.search(), ">Clear</a>")
+        self.assertContains(self.search(type="Pizza"), 'href="?">Clear filters</a>')
+        self.assertNotContains(self.search(), ">Clear filters</a>")
 
 
 class HomePageFoodTests(TestCase):

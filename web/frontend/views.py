@@ -23,8 +23,14 @@ def fetch_service_status(name, base_url):
 
 
 def home(request):
+    # LP-69: a clean home page: the food and the search bar, nothing else.
+    # The developers' service status table moved to /status/.
+    return render(request, "frontend/home.html", home_food(request))
+
+
+def service_status(request):
+    """The readiness of each service, for developers (it used to be on the home page)."""
     statuses = [
         fetch_service_status(name, url) for name, url in settings.SERVICE_URLS.items()
     ]
-    # LP-69: the home page is where customers find food, with the search bar.
-    return render(request, "frontend/home.html", {"statuses": statuses, **home_food(request)})
+    return render(request, "frontend/service_status.html", {"statuses": statuses})

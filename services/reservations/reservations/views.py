@@ -29,6 +29,7 @@ from rest_framework.response import Response
 from .authentication import IsCustomer
 from .cancellation import CancelRefused, cancel_by_customer
 from .checkout import CheckoutRefused, TryAgain, place_order
+from . import ratings
 from .impact import community_this_month, customer_impact
 from .models import DeliveryRequest, Order, Status
 from .blocks import active_block
@@ -121,6 +122,14 @@ def order_data(order):
     }
 
 
+def customer_order_data(order):
+    """LP-81: the order as its customer sees it, with their rating and whether
+    they can still give one."""
+    deadline = ratings.rate_until(order)
+    return {**order_data(order), "rating": ratings.rating_data(ratings.rating_of(order)),
+            "can_rate": ratings.can_rate(order), "rate_until": deadline.isoformat() if deadline else None}
+
+
 def customer_orders(request):
     """Only this customer's orders, and only the ones users may see."""
     return Order.objects.visible_to_users().filter(customer_user_id=request.user.id)
@@ -132,12 +141,12 @@ def reservations(request):
     # LP-25: late orders expire before they are read or counted.
     expire_due_orders_quietly()
     if request.method == "GET":
-        orders = customer_orders(request).select_related("delivery").prefetch_related("lines").order_by(
-            "-created_at", "-id")[:MAX_LISTED]
+        orders = (customer_orders(request).select_related("delivery", "rating").prefetch_related("lines")
+                  .order_by("-created_at", "-id")[:MAX_LISTED])
         # LP-80: the customer's strikes, for the warning banner. LP-60: and
         # whether the admin blocked ordering (until when; the reason stays internal).
         admin = active_block(request.user.id)
-        return Response({"orders": [order_data(order) for order in orders],
+        return Response({"orders": [customer_order_data(order) for order in orders],
                          "strikes": strike_status(request.user.id).as_dict(),
                          "admin_block": {"blocked_until": admin.blocked_until.isoformat()} if admin else None})
 
@@ -174,10 +183,10 @@ def reservation_detail(request, ref):
     """LP-78: one order. Someone else's order is 404, never 403, so a
     reference reveals nothing about orders that are not yours."""
     expire_due_orders_quietly()  # LP-25
-    order = customer_orders(request).prefetch_related("lines").filter(reservation_ref=ref).first()
+    order = customer_orders(request).select_related("rating").prefetch_related("lines").filter(reservation_ref=ref).first()
     if order is None:
         return Response({"code": "not_found", "detail": "No such order."}, status=status.HTTP_404_NOT_FOUND)
-    return Response(order_data(order))
+    return Response(customer_order_data(order))
 
 
 @api_view(["POST"])

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Ratings — Console — LastPlate{% endblock %}
+{% block header_class %}header-restaurant{% endblock %}
+
+{% block content %}
+<section class="card card--wide">
+  <p class="eyebrow">Console</p>
+  <h1>Ratings and comments</h1>
+  <p class="help">Customers' comments, newest first. Hiding a comment removes the words from the restaurant page; the stars still count, and you can show it again.</p>
+
+  {% if unavailable %}
+    <p class="notice notice--warning" role="alert">We can't load the ratings right now. Please refresh in a few minutes.</p>
+  {% elif not ratings %}
+    <p class="muted">No customer has left a comment yet.</p>
+  {% else %}
+    <ul class="review-list">
+      {% for rating in ratings %}
+        <li class="review{% if rating.hidden %} review--hidden{% endif %}">
+          <p class="review__head">
+            <span class="review__stars" role="img" aria-label="{{ rating.stars }} out of 5 stars">{{ rating.stars_text }}</span>
+            <strong>{{ rating.first_name }}</strong> <span class="muted">· account #{{ rating.customer_user_id }} · {{ rating.date }}</span>
+          </p>
+          <p class="muted">{% if rating.shop_name %}{{ rating.shop_name }}{% else %}Restaurant #{{ rating.shop_id }}{% endif %}{% if rating.hidden %} · <strong>Hidden</strong>{% endif %}</p>
+          <p class="review__comment">{{ rating.comment }}</p>
+          {% if rating.hidden %}
+            <form method="post" action="{% url 'console-show-rating' rating.ref %}">
+              {% csrf_token %}
+              <button class="button button--secondary" type="submit">Show again</button>
+            </form>
+          {% else %}
+            <form method="post" action="{% url 'console-hide-rating' rating.ref %}">
+              {% csrf_token %}
+              <button class="button button--danger-outline" type="submit">Hide comment</button>
+            </form>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block bottom_bar %}{% include "frontend/_console_bar.html" %}{% endblock %}

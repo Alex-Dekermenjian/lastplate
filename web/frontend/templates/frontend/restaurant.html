@@ -28,6 +28,8 @@
       <div>
         {% if shop.category %}<p class="eyebrow">{{ shop.category }}</p>{% endif %}
         <h1>{{ shop.name }}</h1>
+        {# LP-81: "★ 4.3 (27)", or "New" until the first rating. #}
+        {% if rating %}<p class="rating-line"><span class="rating-badge{% if rating.is_new %} rating-badge--new{% endif %}" title="{{ rating.label }}">{{ rating.text }}<span class="visually-hidden"> ({{ rating.label }})</span></span></p>{% endif %}
       </div>
       {% if show_heart %}
         {# LP-82: save the restaurant; a signed-out visitor is asked to log in first. #}
@@ -137,6 +139,22 @@
         </li>
       {% endfor %}
     </ul>
+  {% endif %}
+
+  {# LP-81: what customers wrote (the admin can hide a comment). #}
+  {% if reviews %}
+    <section class="card card--wide reviews" aria-labelledby="reviews-heading">
+      <h2 id="reviews-heading">What customers say</h2>
+      <ul class="review-list">
+        {% for review in reviews %}
+          <li class="review">
+            <p class="review__head"><span class="review__stars" role="img" aria-label="{{ review.stars }} out of 5 stars">{{ review.stars_text }}</span>
+              <strong>{{ review.first_name }}</strong> <span class="muted">· {{ review.date }}</span></p>
+            <p class="review__comment">{{ review.comment }}</p>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
   {% endif %}
 {% endif %}
 {% endblock %}

@@ -92,7 +92,9 @@ HIDDEN_CASES = {
         },
         {},
     ),
-    "sold out": ({}, {"total_quantity": 0}),
+    # LP-69: "sold out" is no longer here. A sold-out offer is still listed
+    # (marked sold out, at the bottom) until its pickup window ends, but its
+    # own page stays a 404. See SoldOutOfferTests.
 }
 
 
@@ -296,13 +298,16 @@ class HiddenOfferTests(MarketplaceTestCase):
         with patch("marketplace.browse.timezone.now", return_value=now):
             self.assert_hidden(listing)
 
-    def test_offer_sold_out_by_reservations_is_hidden(self):
+    def test_offer_sold_out_by_reservations_is_listed_but_cannot_be_opened(self):
         # Free stock comes from stock.free_quantity(), so units committed
-        # to reservations (Sprint 2) hide the offer without other changes.
+        # to reservations (Sprint 2) make the offer sold out without other
+        # changes. LP-69: it stays in the list so customers see "Sold out".
         listing = make_listing(self.shop, total_quantity=3)
 
         with patch("marketplace.stock.committed_quantity", return_value=3):
-            self.assert_hidden(listing)
+            self.assertEqual(self.browsed_ids(), [listing.id])
+            self.assertEqual(self.browse().data[0]["free_quantity"], 0)
+            self.assertEqual(self.client.get(self.detail_url(listing)).status_code, 404)
 
     def test_free_quantity_comes_from_stock_calculation(self):
         make_listing(self.shop, total_quantity=5)
@@ -324,7 +329,6 @@ class HiddenOfferTests(MarketplaceTestCase):
     def test_visible_offers_are_unaffected_by_hidden_ones(self):
         visible = make_listing(self.shop)
         make_listing(self.shop, status=Listing.Status.DRAFT)
-        make_listing(self.shop, total_quantity=0)
         pending = make_shop(
             operator_user_id=2,
             approval_status=Shop.ApprovalStatus.PENDING,
@@ -332,6 +336,64 @@ class HiddenOfferTests(MarketplaceTestCase):
         make_listing(pending)
 
         self.assertEqual(self.browsed_ids(), [visible.id])
+
+
+class EndedOffersAreDroppedFromAStoredListTests(MarketplaceTestCase):
+    """LP-69: the stored (cached) list can be a minute old; at read time an
+    offer whose pickup window has ended is left out."""
+
+    def test_an_ended_offer_is_dropped_and_a_running_one_kept(self):
+        from marketplace.browse import without_ended_offers
+
+        now = timezone.now()
+        items = [
+            {"id": 1, "pickup_end": (now - timedelta(seconds=1)).isoformat()},
+            {"id": 2, "pickup_end": now.isoformat()},
+            {"id": 3, "pickup_end": (now + timedelta(minutes=5)).isoformat()},
+        ]
+
+        self.assertEqual([item["id"] for item in without_ended_offers(items, now)], [3])
+
+    def test_a_fresh_list_is_unchanged(self):
+        listing = make_listing(self.shop)
+
+        self.assertEqual(self.browsed_ids(), [listing.id])
+
+
+class SoldOutOfferTests(MarketplaceTestCase):
+    """LP-69: sold-out offers are listed (the page puts them last, marked
+    "Sold out") until their pickup window ends, but they cannot be opened."""
+
+    def test_a_sold_out_offer_is_listed_with_no_units_left(self):
+        listing = make_listing(self.shop, total_quantity=0)
+
+        item = self.browse().data[0]
+
+        self.assertEqual(item["id"], listing.id)
+        self.assertEqual(item["free_quantity"], 0)
+
+    def test_a_sold_out_offer_cannot_be_opened(self):
+        listing = make_listing(self.shop, total_quantity=0)
+
+        self.assertEqual(self.client.get(self.detail_url(listing)).status_code, 404)
+
+    def test_a_sold_out_offer_leaves_the_list_when_its_pickup_ends(self):
+        now = timezone.now()
+        listing = make_listing(
+            self.shop, total_quantity=0,
+            pickup_start=now - timedelta(hours=1), pickup_end=now + timedelta(hours=1),
+        )
+        self.assertEqual(self.browsed_ids(), [listing.id])
+
+        with patch("marketplace.browse.timezone.now", return_value=now + timedelta(hours=1)):
+            self.assertNotIn(listing.id, self.browsed_ids())
+
+    def test_drafts_and_unapproved_shops_stay_hidden_even_when_sold_out(self):
+        make_listing(self.shop, total_quantity=0, status=Listing.Status.DRAFT)
+        pending = make_shop(operator_user_id=2, approval_status=Shop.ApprovalStatus.PENDING)
+        make_listing(pending, total_quantity=0)
+
+        self.assertEqual(self.browsed_ids(), [])
 
 
 class OfferDetailTests(MarketplaceTestCase):

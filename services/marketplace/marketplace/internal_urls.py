@@ -11,6 +11,7 @@ urlpatterns = [
     path("allocations/<uuid:ref>/release", internal_views.allocation_release, name="internal-allocation-release"),
     path("allocations/<uuid:ref>/consume", internal_views.allocation_consume, name="internal-allocation-consume"),
     path("demo-rewind", internal_views.demo_rewind, name="internal-demo-rewind"),
+    path("demo-restore", internal_views.demo_restore, name="internal-demo-restore"),
     path("allocations/<uuid:ref>/shop-cancel", internal_views.allocation_shop_cancel,
          name="internal-allocation-shop-cancel"),
 ]

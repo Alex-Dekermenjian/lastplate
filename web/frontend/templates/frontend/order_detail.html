@@ -128,6 +128,36 @@
     </dl>
     {% endif %}
 
+    {# LP-81: after pickup, the customer rates the order once, within 7 days of paying. #}
+    {% if order.rating %}
+      <section class="rating-box" aria-labelledby="your-rating">
+        <h2 id="your-rating">Your rating</h2>
+        <p class="rating-box__stars"><span role="img" aria-label="{{ order.rating.stars }} out of 5 stars">{{ order.rating.stars_text }}</span></p>
+        {% if order.rating.comment %}<p class="rating-box__comment">{{ order.rating.comment }}</p>{% endif %}
+      </section>
+    {% elif order.can_rate %}
+      <section class="rating-box" aria-labelledby="rate-this-order">
+        <h2 id="rate-this-order">How was it?</h2>
+        <form method="post" action="{% url 'order-rate' order.ref %}">
+          {% csrf_token %}
+          <fieldset class="star-choice">
+            <legend class="visually-hidden">Stars</legend>
+            {% for n in "12345" %}
+              <label class="star-choice__option"><input type="radio" name="stars" value="{{ n }}" required><span>{{ n }} ★</span></label>
+            {% endfor %}
+          </fieldset>
+          <div class="field">
+            <label for="rating-comment">Comment <span class="muted">(optional)</span></label>
+            <textarea id="rating-comment" name="comment" rows="3" maxlength="{{ order.max_comment_length }}"></textarea>
+          </div>
+          <button class="button button--primary button--block" type="submit">Send rating</button>
+          <p class="muted">You can rate this order once, until {{ order.rate_until }}.</p>
+        </form>
+      </section>
+    {% elif order.paid and order.rating_known %}
+      <p class="muted rating-closed">Ratings close 7 days after an order is paid.</p>
+    {% endif %}
+
     {% if order.active and order.is_delivery %}
       {# LP-95: a delivery can be cancelled until the restaurant starts preparing it. #}
       <div class="order-cancel" data-delivery-cancel{% if not order.delivery_can_cancel %} hidden{% endif %}>

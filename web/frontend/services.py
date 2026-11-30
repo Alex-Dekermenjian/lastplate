@@ -700,6 +700,42 @@ def get_order(access, reservation_ref):
     return _call("reservations", "GET", f"/api/reservations/{reservation_ref}", token=access)
 
 
+# LP-81: ratings after pickup. Reservations owns them. The summary and the
+# reviews are public (no token); the pages that show them never wait long.
+RATINGS_TIMEOUT_SECONDS = 3
+
+
+@sensitive_variables("access")
+def rate_order(access, reservation_ref, stars, comment):
+    return _call("reservations", "POST", f"/api/reservations/{reservation_ref}/rating",
+                 {"stars": int(stars), "comment": comment}, token=access)
+
+
+def rating_summaries(shop_ids):
+    ids = ",".join(str(int(shop_id)) for shop_id in shop_ids)
+    return _call("reservations", "GET", f"/api/ratings/summary?shop_ids={ids}", timeout=RATINGS_TIMEOUT_SECONDS)
+
+
+def shop_reviews(shop_id):
+    return _call("reservations", "GET", f"/api/ratings/reviews?shop_id={int(shop_id)}",
+                 timeout=RATINGS_TIMEOUT_SECONDS)
+
+
+@sensitive_variables("access")
+def admin_ratings(access):
+    return _call("reservations", "GET", "/api/admin/ratings", token=access)
+
+
+@sensitive_variables("access")
+def admin_hide_rating(access, rating_ref):
+    return _call("reservations", "POST", f"/api/admin/ratings/{rating_ref}/hide", {}, token=access)
+
+
+@sensitive_variables("access")
+def admin_unhide_rating(access, rating_ref):
+    return _call("reservations", "POST", f"/api/admin/ratings/{rating_ref}/unhide", {}, token=access)
+
+
 # LP-27: the customer cancels their own order; Reservations decides and
 # returns the food to Marketplace.
 @sensitive_variables("access")

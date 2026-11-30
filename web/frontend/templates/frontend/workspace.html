@@ -46,6 +46,31 @@
       </div>
     {% endif %}
 
+    {# LP-81: how customers rate this restaurant, as on its public page. #}
+    {% if rating %}
+      <section class="rating-box" aria-labelledby="your-shop-rating">
+        <h2 id="your-shop-rating">Your rating</h2>
+        <p class="rating-line"><span class="rating-badge{% if rating.is_new %} rating-badge--new{% endif %}" title="{{ rating.label }}">{{ rating.text }}<span class="visually-hidden"> ({{ rating.label }})</span></span></p>
+        {% if rating.is_new %}
+          <p class="muted">Customers can rate an order once it is paid. Your first rating will show here.</p>
+        {% endif %}
+        {% if reviews %}
+          <details class="confirm">
+            <summary>What customers wrote ({{ reviews|length }})</summary>
+            <ul class="review-list">
+              {% for review in reviews %}
+                <li class="review">
+                  <p class="review__head"><span class="review__stars" role="img" aria-label="{{ review.stars }} out of 5 stars">{{ review.stars_text }}</span>
+                    <strong>{{ review.first_name }}</strong> <span class="muted">· {{ review.date }}</span></p>
+                  <p class="review__comment">{{ review.comment }}</p>
+                </li>
+              {% endfor %}
+            </ul>
+          </details>
+        {% endif %}
+      </section>
+    {% endif %}
+
     <h2>Shop profile</h2>
 
     {% if not shop.profile_complete %}

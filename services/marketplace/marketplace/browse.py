@@ -4,7 +4,9 @@ An offer is visible only while it is reservable (database-design.md §9):
 - the listing is PUBLISHED (not a draft, not withdrawn),
 - its shop is APPROVED,
 - its pickup window is open: it has started and has not ended yet, and
-- it has free units, as calculated by stock.free_quantity().
+- it has free units, as calculated by stock.free_quantity(). (LP-69: the
+  public browse list also includes sold-out offers, marked as sold out, until
+  their pickup window ends; they are never reservable.)
 
 A restaurant may publish an offer before its window opens; customers do not
 see it (and cannot reserve it) until pickup_start, and it leaves the site for
@@ -16,6 +18,7 @@ per listing.
 
 from django.db.models import Count, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from .models import Listing, Shop
 from .stock import free_quantity, with_committed
@@ -58,10 +61,13 @@ def _with_shops(listings):
     ]
 
 
-def visible_listings(now=None, shop_id=None):
+def visible_listings(now=None, shop_id=None, include_sold_out=False):
     """Every offer customers can browse, with its shop, ending soonest first.
 
     LP-39: shop_id limits the result to one restaurant's offers.
+    LP-69: include_sold_out also lists offers whose units are all taken while
+    their pickup window is still open, so the browse page can show them at the
+    bottom with a "Sold out" label. They still cannot be opened or reserved.
     """
     now = now or timezone.now()
 
@@ -72,10 +78,28 @@ def visible_listings(now=None, shop_id=None):
     listings = [
         listing
         for listing in open_listings.order_by("pickup_end", "id")
-        if free_quantity(listing) > 0
+        if include_sold_out or free_quantity(listing) > 0
     ]
 
     return _with_shops(listings)
+
+
+def without_ended_offers(items, now=None):
+    """LP-69: the listed offers whose pickup window has not ended yet.
+
+    The public list is cached for up to a minute (LP-86), so an offer can end
+    while it is still in the stored copy. This drops it at read time. An item
+    whose end can't be read is kept: Marketplace never stores one like that.
+    """
+    now = now or timezone.now()
+    kept = []
+    for item in items:
+        ends = item.get("pickup_end") if isinstance(item, dict) else None
+        ends = parse_datetime(ends) if isinstance(ends, str) else ends
+        if ends is not None and ends <= now:
+            continue
+        kept.append(item)
+    return kept
 
 
 def visible_shop(pk):

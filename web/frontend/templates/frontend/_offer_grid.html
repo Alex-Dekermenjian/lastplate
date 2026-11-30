@@ -1,7 +1,7 @@
 {# LP-69: the food cards, shared by the home page and Browse food. #}
     <ul class="offer-grid" aria-label="Food offers">
       {% for offer in offers %}
-        <li class="offer-card{% if offer.is_lastbag %} offer-card--lastbag{% endif %}">
+        <li class="offer-card{% if offer.is_lastbag %} offer-card--lastbag{% endif %}{% if offer.sold_out %} offer-card--sold-out{% endif %}">
           <div class="offer-card__media">
             {% if offer.photo_url %}
               {# LP-54: Normal, Blurred, or Blurred with magic (tap once to peek). #}
@@ -14,7 +14,10 @@
             {% if offer.discount_percent %}
               <span class="discount-badge">-{{ offer.discount_percent }}%<span class="visually-hidden"> off</span></span>
             {% endif %}
-            {% if offer.free_quantity is not None %}
+            {% if offer.sold_out %}
+              {# LP-69: no units left; shown at the bottom until the pickup window ends. #}
+              <span class="stock-badge stock-badge--sold-out">Sold out</span>
+            {% elif offer.free_quantity is not None %}
               <span class="stock-badge">{{ offer.free_quantity }} left</span>
             {% endif %}
           </div>
@@ -24,9 +27,10 @@
             <p class="offer-card__shop">
               {% include "frontend/_shop_logo.html" with name=offer.shop.name logo=offer.shop.logo_url %}
               {% if offer.shop.id %}<a href="{% url 'restaurant-detail' offer.shop.id %}">{{ offer.shop.name }}{% if offer.branch.label %} · {{ offer.branch.label }}{% endif %}</a>{% else %}{{ offer.shop.name }}{% endif %}{% if offer.shop.area and offer.shop.area != offer.branch.label %} · {{ offer.shop.area }}{% endif %}
+              {% if offer.shop.rating %}{# LP-81 #}<span class="rating-badge{% if offer.shop.rating.is_new %} rating-badge--new{% endif %}" title="{{ offer.shop.rating.label }}">{{ offer.shop.rating.text }}<span class="visually-hidden"> ({{ offer.shop.rating.label }})</span></span>{% endif %}
             </p>
             <h2 class="offer-card__title">
-              <a href="{% url 'offer-detail' offer.id %}">{{ offer.title }}</a>
+              {% if offer.sold_out %}{{ offer.title }}{% else %}<a href="{% url 'offer-detail' offer.id %}">{{ offer.title }}</a>{% endif %}
             </h2>
 
             {% if offer.is_lastbag %}
@@ -51,9 +55,13 @@
                 {% endif %}
               </p>
               {% endif %}
+              {% if offer.sold_out %}
+                <span class="button button--disabled" aria-disabled="true">Sold out</span>
+              {% else %}
               <a class="button button--primary" href="{% url 'offer-detail' offer.id %}">
                 View offer<span class="visually-hidden"> for {{ offer.title }}</span>
               </a>
+              {% endif %}
             </div>
           </div>
         </li>

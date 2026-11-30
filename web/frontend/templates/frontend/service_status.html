@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Service status — LastPlate{% endblock %}
+
+{% block content %}
+<h1>Service status</h1>
+<p class="muted">For developers: whether each service says it is ready.</p>
+<table>
+  <thead>
+    <tr><th>Service</th><th>Readiness</th><th>Detail</th></tr>
+  </thead>
+  <tbody>
+    {% for status in statuses %}
+    <tr><td>{{ status.name }}</td><td>{{ status.state }}</td><td>{{ status.detail }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -53,6 +53,11 @@ def delete_future_orders(request, seconds):
     if removed:
         messages.info(request, f"{removed} order{'s' if removed != 1 else ''} placed after this time "
                                f"{'were' if removed != 1 else 'was'} deleted and the food is back on sale.")
+    restored = body.get("orders_restored", 0)
+    if restored:
+        one = restored == 1
+        messages.info(request, f"{restored} order{'' if one else 's'} that {'was' if one else 'were'} cancelled, "
+                               f"paid or expired after this time {'is' if one else 'are'} Reserved again.")
 
 
 @require_POST

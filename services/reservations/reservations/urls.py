@@ -9,6 +9,7 @@ from . import shop_cancel_views
 from . import strike_views
 from . import demo_views
 from . import notification_views
+from . import rating_views
 from . import timer_views
 from . import delivery_step_views
 from .sales_views import sales
@@ -40,6 +41,13 @@ urlpatterns = [
     # LP-41: the customer's in-app notifications.
     path("notifications", notification_views.notifications, name="notifications"),
     path("notifications/read", notification_views.mark_read, name="notifications-read"),
+    # LP-81: ratings after pickup. The summary and reviews are public (the web site shows them to everyone).
+    path("ratings/summary", rating_views.summary, name="ratings-summary"),
+    path("ratings/reviews", rating_views.reviews, name="ratings-reviews"),
+    path("admin/ratings", rating_views.admin_ratings, name="admin-ratings"),
+    path("admin/ratings/<uuid:ref>/hide", rating_views.hide, name="admin-hide-rating"),
+    path("admin/ratings/<uuid:ref>/unhide", rating_views.unhide, name="admin-unhide-rating"),
+    path("reservations/<uuid:ref>/rating", rating_views.rate, name="reservation-rating"),
     path("reservations", views.reservations, name="reservations"),
     # LP-52: the customer's "Your impact", and everyone's total this month (public).
     path("reservations/impact", views.impact, name="reservation-impact"),

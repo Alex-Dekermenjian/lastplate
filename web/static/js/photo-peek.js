@@ -140,7 +140,16 @@
     });
   }
 
-  var peeks = document.querySelectorAll("[data-peek]");
-  peeks.forEach(setUp);
-  window.addEventListener("resize", function () { peeks.forEach(place); });
+  // LP-69: the offers list swaps in fresh cards every 10 seconds; set up the new ones.
+  function setUpNew() {
+    document.querySelectorAll("[data-peek]:not([data-peek-ready])").forEach(function (peek) {
+      peek.setAttribute("data-peek-ready", "");
+      setUp(peek);
+    });
+  }
+  setUpNew();
+  document.addEventListener("lastplate:offers-updated", setUpNew);
+  window.addEventListener("resize", function () {
+    document.querySelectorAll("[data-peek]").forEach(place);
+  });
 })();

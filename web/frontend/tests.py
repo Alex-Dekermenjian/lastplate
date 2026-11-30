@@ -68,9 +68,9 @@ class ServerSideTokenStorageTests(TestCase):
 
 
 class StatusPageTests(TestCase):
-    def test_home_page_lists_each_service(self):
+    def test_status_page_lists_each_service(self):
         with mock.patch("frontend.views.urlopen", side_effect=URLError("down")):
-            response = self.client.get(reverse("home"))
+            response = self.client.get(reverse("service-status"))
         self.assertEqual(response.status_code, 200)
         # LP-95: Delivery too, since the web reads the customer's tracking from it.
         for name in ("accounts", "marketplace", "reservations", "delivery"):

@@ -1,9 +1,11 @@
-"""LP-69: customers search the food by place and by type of food.
+"""LP-69: customers search the food by restaurant name, place and type of food.
 
 Marketplace already returns only the offers customers may see; this module
 narrows that list for one customer's search, so nothing about visibility
 changes here.
 
+- Restaurant: words from the restaurant's name (or its branch's name). Every
+  word must appear, in any order, ignoring capitals, accents and apostrophes.
 - Where: anywhere in Lebanon, a whole region ("All of Beirut") or one area
   ("Hamra"). An offer's place is its branch's area (LP-68), else the
   restaurant's.
@@ -55,6 +57,8 @@ class PlaceSelect(AreaSelect):
 
 
 LASTBAGS = "lastbag"
+# LP-81: the "4★ and up" filter. A restaurant with no ratings yet ("New") is not shown by it.
+RATING_CHOICES = [("", "Any rating"), ("4", "★ 4 and up")]
 
 
 def food_type_choices():
@@ -62,18 +66,37 @@ def food_type_choices():
 
 
 class FoodSearchForm(forms.Form):
-    """The search bar above the food: where, and what type of food."""
+    """The search bar above the food: which restaurant, where, and what type of food."""
 
+    q = forms.CharField(
+        label="Restaurant", required=False, max_length=60,
+        widget=forms.TextInput(attrs={
+            "type": "search", "placeholder": "Search a restaurant, e.g. Cedar Bakery",
+            "autocomplete": "off", "enterkeyhint": "search",
+        }),
+    )
     place = forms.ChoiceField(
         label="Where", required=False, choices=place_choices,
         widget=PlaceSelect(attrs={"data-placeholder": "Search a place, e.g. Hamra"}),
     )
     type = forms.ChoiceField(label="Type of food", required=False, choices=food_type_choices)
+    rating = forms.ChoiceField(label="Rating", required=False, choices=RATING_CHOICES)
 
     def search(self):
         """The cleaned search, with anything unknown dropped instead of refused."""
         self.is_valid()  # fills cleaned_data with the parts that are fine
         return {name: self.cleaned_data.get(name) or "" for name in self.fields}
+
+
+def _name_matches(offer, words):
+    """LP-69: every word typed is in the restaurant's name or its branch's."""
+    wanted = normalize(words).split()
+    if not wanted:
+        return True
+    shop = offer["shop"].get("name") or ""
+    branch = (offer.get("branch") or {}).get("name") or ""
+    name = normalize(f"{shop} {branch}")
+    return all(word in name for word in wanted)
 
 
 def _place_matches(offer, place):
@@ -94,12 +117,22 @@ def _type_matches(offer, food_type):
     return type_of(offer.get("category")) == food_type
 
 
+def _rating_matches(offer, rating):
+    """LP-81: the restaurant's average is at least the chosen stars."""
+    if not rating:
+        return True
+    average = ((offer["shop"].get("rating") or {}).get("average"))
+    return average is not None and average >= float(rating)
+
+
 def filter_offers(offers, search):
     """The offers that fit every part of the search."""
     return [
         offer for offer in offers
-        if _place_matches(offer, search.get("place") or "")
+        if _name_matches(offer, search.get("q") or "")
+        and _place_matches(offer, search.get("place") or "")
         and _type_matches(offer, search.get("type") or "")
+        and _rating_matches(offer, search.get("rating") or "")
     ]
 
 

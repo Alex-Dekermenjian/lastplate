@@ -257,3 +257,52 @@ def shop_cancel(reservation_ref, listing_id, actor_user_id, reason, now=None):
             actor_user_id=actor_user_id,
         )
     return allocation, True
+
+
+def demo_restore(refs):
+    """Demo clock only: an order is Reserved again (it was cancelled, paid or
+    expired only after the new time), so the food it held is held again.
+
+    All or nothing for one order. Released food is held again if it is still
+    free. Food the restaurant cancelled goes back into the offer's total, and
+    its stock adjustment is removed. Sold food is simply held again.
+    True when every reference is HELD afterwards (already held counts); False
+    when one is missing, never held, or no longer free, and then nothing
+    changes. Safe to repeat."""
+    refs = set(refs)
+    if not refs:
+        return False
+    with transaction.atomic():
+        listing_ids = sorted(set(Allocation.objects.filter(reservation_ref__in=refs)
+                                 .values_list("listing_id", flat=True)))
+        # Same order as every other call: the listings first, then their allocations.
+        listings = {listing.pk: listing for listing in
+                    Listing.objects.select_for_update().filter(pk__in=listing_ids).order_by("pk")}
+        allocations = list(Allocation.objects.select_for_update().filter(reservation_ref__in=refs).order_by("pk"))
+        if len(allocations) != len(refs):
+            return False
+        Status = Allocation.Status
+        # A release that came before any hold (quantity 0) or a refusal was never food held.
+        if any(a.status in (Status.REJECTED,) or (a.status == Status.RELEASED and a.quantity == 0)
+               for a in allocations):
+            return False
+        needed = {}
+        for allocation in allocations:
+            if allocation.status == Status.RELEASED:
+                needed[allocation.listing_id] = needed.get(allocation.listing_id, 0) + allocation.quantity
+        if any(free_quantity(listings[listing_id]) < quantity for listing_id, quantity in needed.items()):
+            return False
+        for allocation in allocations:
+            if allocation.status == Status.HELD:
+                continue
+            if allocation.status == Status.SHOP_CANCELLED:
+                listing = listings[allocation.listing_id]
+                listing.total_quantity += allocation.quantity
+                listing.save(update_fields=["total_quantity", "updated_at"])
+                StockAdjustment.objects.filter(
+                    kind=StockAdjustment.Kind.SHOP_CANCELLATION,
+                    reservation_ref=str(allocation.reservation_ref)).delete()
+            allocation.status = Status.HELD
+            allocation.finished_at = None
+            allocation.save(update_fields=["status", "finished_at"])
+    return True

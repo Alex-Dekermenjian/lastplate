@@ -506,10 +506,16 @@ def workspace(request):
 
     tabs, active_tab = offer_tabs(listings, request.GET.get("tab"))
 
+    # LP-81: the restaurant sees the rating customers see on its public page.
+    from . import ratings  # ratings imports browse_views, which imports this module
+
+    shop_id = shop.get("id")
     return render(
         request,
         "frontend/workspace.html",
         {
+            "rating": ratings.shop_summaries([shop_id]).get(shop_id) if shop_id else None,
+            "reviews": ratings.shop_reviews(shop_id) if shop_id else [],
             "shop": shop,
             "status_label": label,
             "status_explanation": explanation,

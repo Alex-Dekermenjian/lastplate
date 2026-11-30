@@ -32,9 +32,9 @@ def rewind(request):
         return Response({"code": "invalid_request", "detail": "since must be a date and time with a time zone."},
                         status=400)
     try:
-        orders, allocations = demo_rewind.rewind(since)
+        orders, allocations, restored = demo_rewind.rewind(since)
     except MarketplaceUnavailable:
         return Response({"code": "marketplace_unavailable",
                          "detail": "Marketplace could not put the food back on sale, so nothing was deleted."},
                         status=503)
-    return Response({"orders_removed": orders, "allocations_removed": allocations})
+    return Response({"orders_removed": orders, "allocations_removed": allocations, "orders_restored": restored})

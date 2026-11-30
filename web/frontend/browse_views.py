@@ -100,6 +100,8 @@ def offer_for_display(data):
         "original_price": data.get("original_price"),
         "discounted_price": data.get("discounted_price"),
         "free_quantity": data.get("free_quantity"),
+        # LP-69: no units left, but the pickup window is still open.
+        "sold_out": isinstance(data.get("free_quantity"), int) and data.get("free_quantity") <= 0,
         # LP-84: most one customer may reserve (None = no limit).
         "max_per_customer": data.get("max_per_customer"),
         "pickup_address": data.get("pickup_address") or "",
@@ -170,17 +172,26 @@ def with_peeks(request, offers):
 
 def food_search_context(request, offers):
     """LP-69: the search bar and the offers that fit it."""
+    from . import ratings  # ratings imports this module
+
     form = FoodSearchForm(request.GET)
     search = form.search()
     searching = any(search.values())
+    # LP-81: each card shows its restaurant's rating, and the filter needs it.
+    ratings.attach_to_offers(offers)
     shown = filter_offers(offers, search) if searching else offers
+    # LP-69: sold-out offers go to the bottom (their order is otherwise kept).
+    shown = sorted(shown, key=lambda offer: offer["sold_out"])
     with_peeks(request, shown)
     return {
         "offers": shown,
+        "available_count": sum(1 for offer in shown if not offer["sold_out"]),
+        "search_name": f"“{search['q']}”" if search["q"] else "",
         "search_form": form,
         "searching": searching,
         "search_place": place_label(search["place"]),
         "search_type": type_label(search["type"]),
+        "search_rating": "rated ★ 4 and up" if search["rating"] else "",
         "total_offers": len(offers),
         "nearby": None if shown else nearby_suggestion(offers, search),
     }
@@ -302,7 +313,12 @@ def restaurant_detail(request, shop_id):
         for branch in branches
     ] if len(branches) > 1 else []
 
+    from . import ratings  # ratings imports this module
+
     return render(request, template, {
+        # LP-81: "★ 4.3 (27)" or "New" (None when ratings are unavailable), and what customers wrote.
+        "rating": ratings.shop_summaries([shop.get("id")]).get(shop.get("id")),
+        "reviews": ratings.shop_reviews(shop.get("id")),
         "shop": {
             "id": shop.get("id"),
             "name": shop.get("name") or "Restaurant",
