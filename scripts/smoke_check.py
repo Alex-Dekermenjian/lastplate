@@ -127,7 +127,8 @@ def main():
     compose("up", "-d", "--wait")
     databases = [check_service(name) for name in apps]
     expect(len(set(databases)) == len(apps), f"{len(apps)} distinct databases: {databases}")
-    with urlopen("http://127.0.0.1:8000/", timeout=10) as response:
+    # LP-69: the status table moved off the home page to /status/.
+    with urlopen("http://127.0.0.1:8000/status/", timeout=10) as response:
         page = response.read().decode()
     expect(page.count("<td>ready</td>") == len(WEB_CHECKS),
            f"web: status page reports {len(WEB_CHECKS)} services ready")
