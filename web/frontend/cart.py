@@ -124,6 +124,16 @@ def fetch_offer(listing_id):
     return status, None
 
 
+def requested_quantity(post):
+    """LP-97: how many the customer asked to add (the offer page has a
+    quantity); 1 when none is sent, as the restaurant page's Add button."""
+    try:
+        quantity = int(post.get("quantity", "1"))
+    except (TypeError, ValueError):
+        quantity = 1
+    return max(1, min(quantity, 100))
+
+
 @customer_required
 def add_to_cart(request, listing_id):
     # A signed-out visitor is sent to login and comes back here with GET.
@@ -152,12 +162,14 @@ def add_to_cart(request, listing_id):
                 "offer": offer_for_display(offer),
                 "current_shop": place_name(cart),
                 "back": back_url(request, ""),
+                # LP-97: the quantity chosen on the offer page is kept.
+                "quantity": requested_quantity(request.POST),
             })
         cart = empty_cart()
 
     key = str(int(listing_id))
     allowed = most_allowed(offer)
-    wanted = cart["lines"].get(key, 0) + 1
+    wanted = cart["lines"].get(key, 0) + requested_quantity(request.POST)
     if wanted > allowed:
         # LP-84: either what is left or the restaurant's limit per customer.
         limit = limit_in_force(offer)

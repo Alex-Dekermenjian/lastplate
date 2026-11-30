@@ -240,12 +240,16 @@ def offer_detail(request, listing_id):
             status=502,
         )
 
+    from .cart import cart_summary  # cart imports this module
+
     offer = offer_for_display(data)
     with_peeks(request, [offer])
     return render(request, template, {
         "offer": offer,
         "notice": notice,
         **offer_reserve.reserve_context(request, offer, data),
+        # LP-97: the "View cart" bar, once the cart has items.
+        "cart": cart_summary(request),
     })
 
 

@@ -124,9 +124,31 @@
             <button class="button button--primary button--block" type="submit">Reserve</button>
           </form>
           <p class="help" style="text-align: center;">We hold the food for you; you pay in cash at pickup.</p>
+          {# LP-97: or add it to the cart, the same cart as the restaurant page (LP-62). #}
+          <form class="offer-add-to-cart" method="post" action="{% url 'cart-add' offer.id %}?back={{ request.get_full_path|urlencode }}">
+            {% csrf_token %}
+            <div class="field">
+              <label for="cart-quantity">Quantity</label>
+              <select name="quantity" id="cart-quantity">
+                {% for n in quantities %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+              </select>
+            </div>
+            <button class="button button--secondary button--block" type="submit">Add to cart<span class="visually-hidden"> {{ offer.title }}</span></button>
+          </form>
         {% endif %}
       </section>
     {% endif %}
   </article>
 {% endif %}
+{% endblock %}
+
+{% block bottom_bar %}
+  {# LP-97: the same "View cart" bar as the restaurant page, once the cart has items. #}
+  {% if can_reserve and cart.count %}
+    <a class="cart-bar" href="{% url 'cart' %}">
+      <span>{{ cart.count }} item{{ cart.count|pluralize }} · ${{ cart.total }}</span>
+      <span>View cart →</span>
+    </a>
+  {% endif %}
+  {{ block.super }}
 {% endblock %}
